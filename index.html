@@ -17,9 +17,11 @@
   <div class="tabs">
     <button class="tab active" data-tab="sale">ขายสินค้า</button>
     <button class="tab" data-tab="products">จัดการสินค้า</button>
+    <button class="tab" data-tab="discounts">ส่วนลด</button>
     <button class="tab" data-tab="history">ประวัติการขาย</button>
   </div>
   <div class="spacer"></div>
+  <select id="salerSelect" class="saler-select" onchange="onHeaderSalerChange()" title="พนักงานขายที่กำลังทำงาน"></select>
   <button class="theme-toggle" id="themeToggle" onclick="toggleTheme()" title="สลับธีมขาว/ดำ">🌙</button>
   <button class="btn gray" onclick="exportJSON()">💾 สำรอง JSON</button>
   <button class="btn gray" onclick="document.getElementById('importFile').click()">📂 นำเข้า JSON</button>
@@ -36,6 +38,7 @@
     <h2>ตะกร้า</h2>
     <div id="cartItems" class="cart-items"></div>
     <div class="total-box">
+      <div id="cartVatLine" style="display:flex; justify-content:space-between; font-size:14px; color:var(--muted); margin-bottom:6px;"></div>
       <div class="total-row"><span>รวมทั้งหมด</span><span id="cartTotal">฿0.00</span></div>
     </div>
     <div style="margin-top:14px; display:flex; gap:8px;">
@@ -51,6 +54,7 @@
 <div id="tab-products" class="layout hidden">
   <div class="card">
     <h2>รายการสินค้า</h2>
+    <button class="btn gray" style="margin-bottom:10px; font-size:13px;" onclick="addPackagePreset()">➕ เติมชุดแพ็กเกจ Hanuman Luge (7 อย่าง)</button>
     <div id="productList"></div>
   </div>
   <div class="card">
@@ -61,12 +65,64 @@
       <input type="text" id="prodName" placeholder="เช่น กาแฟเย็น">
     </div>
     <div class="field">
+      <label>รูปแบบราคา</label>
+      <select id="prodPriceMode" onchange="onPriceModeChange()">
+        <option value="unit">ต่อชิ้น / ต่อรูป (ราคาเดียว)</option>
+        <option value="group">ตามจำนวนคน (2-4 / 5-7 / 8-10)</option>
+      </select>
+    </div>
+    <div class="field" id="unitPriceField">
       <label>ราคา (บาท)</label>
       <input type="number" id="prodPrice" placeholder="0" min="0" step="0.01">
     </div>
+    <div id="groupPriceFields" class="hidden">
+      <div style="display:flex; gap:8px;">
+        <div class="field" style="flex:1;"><label>ราคา 2-4 คน</label><input type="number" id="prodP1" min="0" step="0.01" placeholder="0"></div>
+        <div class="field" style="flex:1;"><label>ราคา 5-7 คน</label><input type="number" id="prodP2" min="0" step="0.01" placeholder="0"></div>
+        <div class="field" style="flex:1;"><label>ราคา 8-10 คน</label><input type="number" id="prodP3" min="0" step="0.01" placeholder="0"></div>
+      </div>
+    </div>
+    <label class="vat-check">
+      <input type="checkbox" id="prodVat">
+      <span>ราคานี้รวม VAT 7% แล้ว<br><small style="color:var(--muted)">ไม่ติ๊ก = ราคายังไม่รวม ระบบจะบวก VAT 7% เพิ่มตอนคิดเงิน</small></span>
+    </label>
     <div style="display:flex; gap:8px;">
       <button class="btn block" onclick="saveProduct()">บันทึก</button>
       <button class="btn gray hidden" id="cancelEditBtn" onclick="resetProdForm()">ยกเลิก</button>
+    </div>
+  </div>
+</div>
+
+<!-- ===== DISCOUNTS TAB ===== -->
+<div id="tab-discounts" class="layout hidden">
+  <div class="card">
+    <h2>ตัวเลือกส่วนลด</h2>
+    <p style="margin:0 0 12px; font-size:13px; color:var(--muted);">สร้างไว้เลือกใช้กับแต่ละรายการในตะกร้า</p>
+    <div id="discountList"></div>
+  </div>
+  <div class="card">
+    <h2 id="discFormTitle">เพิ่มส่วนลด</h2>
+    <input type="hidden" id="editDiscId">
+    <div class="field">
+      <label>ชื่อส่วนลด</label>
+      <input type="text" id="discName" placeholder="เช่น ลดสมาชิก, ลดเปิดร้าน">
+    </div>
+    <div style="display:flex; gap:8px;">
+      <div class="field" style="flex:1;">
+        <label>แบบ</label>
+        <select id="discTypeSel">
+          <option value="percent">% เปอร์เซ็นต์</option>
+          <option value="baht">฿ บาท</option>
+        </select>
+      </div>
+      <div class="field" style="flex:1;">
+        <label>ค่า</label>
+        <input type="number" id="discValueInput" min="0" step="1" placeholder="0">
+      </div>
+    </div>
+    <div style="display:flex; gap:8px;">
+      <button class="btn block" onclick="saveDiscount()">บันทึก</button>
+      <button class="btn gray hidden" id="cancelDiscBtn" onclick="resetDiscForm()">ยกเลิก</button>
     </div>
   </div>
 </div>
@@ -77,11 +133,13 @@
     <div class="stat"><div class="label">จำนวนบิล</div><div class="value" id="statBills">0</div></div>
     <div class="stat"><div class="label">ยอดขายรวม</div><div class="value" id="statRevenue">฿0.00</div></div>
     <div class="stat"><div class="label">จำนวนชิ้นที่ขาย</div><div class="value" id="statItems">0</div></div>
+    <div class="stat"><div class="label">VAT 7% รวม (อยู่ในยอดขาย)</div><div class="value" id="statVat">฿0.00</div></div>
     <div class="stat"><div class="label">ยอดตามวิธีชำระ</div><div class="value" id="statByMethod" style="font-size:15px;line-height:1.6">-</div></div>
   </div>
   <div class="card">
     <div class="toolbar">
-      <button class="btn green" onclick="exportExcel()">📊 Export เป็น Excel</button>
+      <button class="btn green" onclick="exportExcel()">📊 Export Excel (ทั่วไป)</button>
+      <button class="btn" style="background:#0f766e;" onclick="exportDailyReport()">📋 Export รายงานรายวัน (Hanuman Luge)</button>
       <button class="btn red" onclick="clearHistory()">ล้างประวัติทั้งหมด</button>
     </div>
     <div id="historyList"></div>
@@ -99,24 +157,47 @@
         placeholder="0.00" min="0" step="0.01" oninput="refreshPayUI()">
     </div>
     <div class="discount-box">
-      <label>ส่วนลดท้ายบิล (ไม่บังคับ)</label>
-      <div class="discount-row">
-        <div class="discount-type" id="discountTypeBtns">
-          <button data-dtype="percent" class="active" onclick="setDiscountType('percent')">%</button>
-          <button data-dtype="baht" onclick="setDiscountType('baht')">฿</button>
-        </div>
-        <input type="number" id="discountValue" min="0" step="1" placeholder="0" oninput="refreshPayUI()">
-      </div>
       <div class="discount-summary" id="discountSummary"></div>
+      <div class="vat-note" id="vatNote"></div>
     </div>
     <div class="field">
       <label>ชื่อลูกค้า (ไม่บังคับ)</label>
       <input type="text" id="customerName" placeholder="เว้นว่างได้ — จะใช้ &quot;ลูกค้าทั่วไป&quot;">
     </div>
+    <div style="display:flex; gap:8px;">
+      <div class="field" style="flex:1;">
+        <label>เวลา (Play Time)</label>
+        <input type="text" id="playTime" list="playTimeList" placeholder="เลือก/พิมพ์เวลา">
+        <datalist id="playTimeList">
+          <option value="10:00"></option><option value="13:00"></option><option value="15:00"></option>
+        </datalist>
+      </div>
+      <div class="field" style="flex:1;">
+        <label>จำนวนลูกค้า (No.of Pax)</label>
+        <input type="number" id="noOfPax" min="0" step="1" placeholder="เช่น 6">
+      </div>
+    </div>
+    <div style="display:flex; gap:8px;">
+      <div class="field" style="flex:1;">
+        <label>Program (ไรด์)</label>
+        <select id="programSel">
+          <option value="">— ไม่เลือก —</option>
+          <option value="RIDE 1">RIDE 1</option>
+          <option value="RIDE 2">RIDE 2</option>
+          <option value="RIDE 3">RIDE 3</option>
+          <option value="UNLIMITED DOUBLING">UNLIMITED DOUBLING</option>
+        </select>
+      </div>
+      <div class="field" style="flex:1;">
+        <label>Source of Customer</label>
+        <input type="text" id="sourceCust" list="sourceList" placeholder="Walk In - HL">
+        <datalist id="sourceList"><option value="Walk In - HL"></option></datalist>
+      </div>
+    </div>
     <div class="pay-methods" id="payMethods">
-      <button data-method="cash" class="active">💵 เงินสด</button>
-      <button data-method="transfer">📱 โอน</button>
-      <button data-method="card">💳 บัตร</button>
+      <button data-method="cash" class="active">💵 CASH</button>
+      <button data-method="promptpay">📱 PROMPTPAY</button>
+      <button data-method="card">💳 CREDIT CARD</button>
     </div>
     <div id="cashSection">
       <div class="quick-cash" id="quickCash"></div>
@@ -125,40 +206,6 @@
         <input type="number" id="cashReceived" placeholder="0" min="0" step="0.01" oninput="updateChange()" onkeydown="if(event.key==='Enter')confirmPayment()">
       </div>
       <div class="change-row" id="changeRow"><span>เงินทอน</span><span id="changeAmount">฿0.00</span></div>
-    </div>
-    <div id="cardSection" class="hidden">
-      <div class="field">
-        <label>ประเภทบัตร (ไม่บังคับ)</label>
-        <select id="cardType">
-          <option value="">— ไม่ระบุ —</option>
-          <option>Visa</option>
-          <option>Mastercard</option>
-          <option>JCB</option>
-          <option>UnionPay</option>
-          <option>AMEX</option>
-          <option>อื่นๆ</option>
-        </select>
-      </div>
-      <div class="field">
-        <label>เลข 4 ตัวท้ายบัตร (ไม่บังคับ)</label>
-        <input type="text" id="cardLast4" inputmode="numeric" maxlength="4" placeholder="เช่น 1234">
-      </div>
-      <div class="field">
-        <label>หมายเลขอนุมัติ / Approval (ไม่บังคับ)</label>
-        <input type="text" id="approvalCode" placeholder="เช่น 123456">
-      </div>
-      <p style="margin:0; font-size:12px; color:var(--muted);">📄 กรอกจากสลิปเครื่องรูดบัตร — ห้ามกรอกเลขบัตรเต็มหรือ CVV</p>
-    </div>
-    <div id="transferSection" class="hidden">
-      <div class="field">
-        <label>ช่องทาง/บัญชีที่รับเงิน (ไม่บังคับ)</label>
-        <select id="transferChannel" onchange="onTransferChannelChange()"></select>
-      </div>
-      <div class="field hidden" id="transferOtherField">
-        <label>ระบุช่องทางอื่นๆ</label>
-        <input type="text" id="transferChannelOther" placeholder="พิมพ์ช่องทาง/บัญชี">
-      </div>
-      <p style="margin:0; font-size:12px; color:var(--muted);">📱 เลือกช่องทางที่รับเงิน — ไว้กระทบยอดบัญชีที่รับโอน</p>
     </div>
     <div style="display:flex; gap:8px; margin-top:8px;">
       <button class="btn green big block" id="confirmPayBtn" onclick="confirmPayment()">✔ ยืนยันการชำระ</button>
