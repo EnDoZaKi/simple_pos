@@ -264,8 +264,8 @@ function openPayModal() {
   renderPlayTimes();
   document.getElementById("playTime").value = nearestPlayTime();
   document.getElementById("programSel").value = "";
-  document.getElementById("sourceCust").value = "Walk In - HL";
-  // ดึงจำนวนคนจากแพ็กแบบกลุ่ม (เช่น Luge Photo) มาใส่ No.of Pax อัตโนมัติ, ไม่มีก็เริ่มที่ 1 (แก้ทับได้)
+  document.getElementById("sourceCust").value = "Walk In";
+  // ดึงจำนวนคนจากแพ็กแบบกลุ่มมาใส่ No.of Pax อัตโนมัติ, ไม่มีก็เริ่มที่ 1 (แก้ทับได้)
   const groupPax = currentPayItems().filter(i => i.mode === "group" && i.pax).map(i => i.pax);
   document.getElementById("noOfPax").value = groupPax.length ? Math.max(...groupPax) : 1;
   refreshPayUI();
@@ -632,30 +632,24 @@ function deleteProduct(id) {
   renderProductList();
   renderProductGrid();
 }
-// เติมสินค้า 7 แพ็กเกจตามฟอร์มรายงาน (ชื่อตรงกับคอลัมน์ Package เพื่อ map อัตโนมัติ)
+// เติมสินค้าตามคอลัมน์ Package ของรายงาน (ชื่อตรงกับ PKG_COLS เพื่อ map อัตโนมัติ)
+// GROUP_PKG_INDEX = ดัชนีคอลัมน์ที่คิดราคาตามจำนวนคน (ปรับตามฟอร์มร้าน)
+const GROUP_PKG_INDEX = 1;
 function addPackagePreset() {
-  // Luge Photo = ราคาตามจำนวนคน (ค่าเริ่มต้น 1190/2380/3570), ที่เหลือ = ต่อชิ้น/ต่อรูป
-  const defs = [
-    { name: "1. Go Pro Rental", priceMode: "unit", price: 0 },
-    { name: "2. Luge Photo", priceMode: "group", tierPrices: [1190, 2380, 3570] },
-    { name: "3. Single Photo", priceMode: "unit", price: 0 },
-    { name: "4. Photo Frame", priceMode: "unit", price: 0 },
-    { name: "5.Gopro Helmet Mount", priceMode: "unit", price: 0 },
-    { name: "6.Mobile Phone Helmet Mount", priceMode: "unit", price: 0 },
-    { name: "7.Handlebar Phone Mount", priceMode: "unit", price: 0 },
-  ];
   let added = 0;
-  defs.forEach(d => {
-    if (!data.products.some(p => drNorm(p.name) === drNorm(d.name))) {
-      data.products.push(Object.assign({ id: uid(), vat: true }, d));
-      added++;
-    }
+  PKG_COLS.forEach((name, i) => {
+    if (data.products.some(p => drNorm(p.name) === drNorm(name))) return;
+    const prod = { id: uid(), name, vat: true };
+    if (i === GROUP_PKG_INDEX) { prod.priceMode = "group"; prod.tierPrices = [0, 0, 0]; }
+    else { prod.priceMode = "unit"; prod.price = 0; }
+    data.products.push(prod);
+    added++;
   });
-  if (!added) { toast("มีครบทั้ง 7 แพ็กเกจแล้ว"); return; }
+  if (!added) { toast("มีสินค้าครบตามคอลัมน์แล้ว"); return; }
   save();
   renderProductList();
   renderProductGrid();
-  toast(`เพิ่ม ${added} แพ็กเกจแล้ว — อย่าลืมตั้งราคาแต่ละตัว`);
+  toast(`เพิ่ม ${added} รายการแล้ว — อย่าลืมตั้งราคาแต่ละตัว`);
 }
 
 // ---------- Discount presets (ตัวเลือกส่วนลด) ----------
@@ -786,61 +780,10 @@ function clearHistory() {
   renderHistory();
 }
 
-// ---------- Export to Excel (no plugin) ----------
-// สร้างไฟล์ SpreadsheetML (.xls) ที่ Excel เปิดได้ รองรับภาษาไทย (UTF-8)
-function exportExcel() {
-  if (data.sales.length === 0) { toast("ไม่มีข้อมูลให้ export"); return; }
-  const rows = [];
-  rows.push(["วันที่-เวลา", "ลูกค้า", "สินค้า", "ราคาต่อหน่วย", "จำนวน", "รวม", "ส่วนลด(รายการ)", "รวมบิลสุทธิ", "VAT 7% (ในยอด)", "วิธีชำระ", "รับเงิน", "เงินทอน", "ประเภทบัตร", "บัตร-4ท้าย", "บัตร-อนุมัติ", "ช่องทางโอน"]);
-  data.sales.forEach(s => {
-    s.items.forEach((i, idx) => {
-      rows.push([
-        idx === 0 ? fmtDate(s.datetime) : "",
-        idx === 0 ? (s.customer || DEFAULT_CUSTOMER) : "",
-        i.name,
-        i.price,
-        i.qty,
-        i.price * i.qty,
-        lineDiscountAmt(i),
-        idx === 0 ? s.total : "",
-        idx === 0 ? (s.vat || 0) : "",
-        idx === 0 ? (s.payMethodLabel || "") : "",
-        idx === 0 && s.payMethod === "cash" ? (s.received || 0) : "",
-        idx === 0 && s.payMethod === "cash" ? (s.change || 0) : "",
-        idx === 0 && s.payMethod === "card" ? (s.cardType || "") : "",
-        idx === 0 && s.payMethod === "card" ? (s.cardLast4 || "") : "",
-        idx === 0 && s.payMethod === "card" ? (s.approvalCode || "") : "",
-        idx === 0 && s.payMethod === "transfer" ? (s.transferChannel || "") : "",
-      ]);
-    });
-  });
-  const grandTotal = data.sales.reduce((s, x) => s + x.total, 0);
-  const grandVat = data.sales.reduce((s, x) => s + (x.vat || 0), 0);
-  rows.push(["", "", "", "", "", "", "ยอดขายรวมทั้งหมด", grandTotal, grandVat, "", "", "", "", "", "", ""]);
-
-  const xml = buildSpreadsheetXML("รายงานการขาย", rows);
-  const blob = new Blob(["﻿", xml], { type: "application/vnd.ms-excel;charset=utf-8" });
-  downloadBlob(blob, "รายงานการขาย_" + fileStamp() + ".xls");
-  toast("Export Excel เรียบร้อย");
-}
-
-function buildSpreadsheetXML(sheetName, rows) {
-  const cell = (v) => {
-    if (typeof v === "number") return `<Cell><Data ss:Type="Number">${v}</Data></Cell>`;
-    return `<Cell><Data ss:Type="String">${escapeXml(String(v))}</Data></Cell>`;
-  };
-  const body = rows.map(r => `<Row>${r.map(cell).join("")}</Row>`).join("");
-  return `<?xml version="1.0" encoding="UTF-8"?>
-<?mso-application progid="Excel.Sheet"?>
-<Workbook xmlns="urn:schemas-microsoft-com:office:spreadsheet"
- xmlns:ss="urn:schemas-microsoft-com:office:spreadsheet">
- <Worksheet ss:Name="${escapeXml(sheetName)}">
-  <Table>${body}</Table>
- </Worksheet>
-</Workbook>`;
-}
-
-// ---------- Export: Hanuman Luge Daily Report (รูปแบบฟอร์มเฉพาะ) ----------
+// ---------- Export: Daily Report (รูปแบบฟอร์มเฉพาะ) ----------
+// ===== ปรับหัวข้อ/คอลัมน์รายงานให้ตรงกับร้านที่นี่ (ที่เดียว) =====
+const REPORT_TITLE = "Hanuman Luge - Secondary Product Daily Report"; // ชื่อหัวรายงาน
+const REPORT_FILE = "HanumanLuge_DailyReport";                        // ชื่อไฟล์ที่ดาวน์โหลด
 // คอลัมน์คงที่ตามฟอร์ม — จับคู่กับสินค้าในระบบด้วย "ชื่อ" (ตั้งชื่อสินค้าให้ตรงเพื่อเติมอัตโนมัติ)
 const RIDE_COLS = ["RIDE 1", "RIDE 2", "RIDE 3", "UNLIMITED DOUBLING"];
 const PKG_COLS = ["1. Go Pro Rental", "2. Luge Photo", "3. Single Photo", "4. Photo Frame", "5.Gopro Helmet Mount", "6.Mobile Phone Helmet Mount", "7.Handlebar Phone Mount"];
@@ -854,7 +797,7 @@ function exportDailyReport() {
   const dateStr = fmtDate(new Date().toISOString()).split(" ")[0];
   const xml = buildDailyReportXML(data.sales, dateStr);
   const blob = new Blob(["﻿", xml], { type: "application/vnd.ms-excel;charset=utf-8" });
-  downloadBlob(blob, "HanumanLuge_DailyReport_" + fileStamp() + ".xls");
+  downloadBlob(blob, REPORT_FILE + "_" + fileStamp() + ".xls");
   toast("Export รายงานรายวันแล้ว");
 }
 
@@ -865,11 +808,12 @@ function buildDailyReportXML(sales, dateStr) {
     <Style ss:ID="Default" ss:Name="Normal"><Alignment ss:Vertical="Center"/><Font ss:FontName="Tahoma" ss:Size="10"/></Style>
     <Style ss:ID="title"><Alignment ss:Horizontal="Center" ss:Vertical="Center"/><Font ss:Bold="1" ss:Size="14" ss:FontName="Tahoma"/>${B}</Style>
     <Style ss:ID="cell"><Alignment ss:Horizontal="Center" ss:Vertical="Center" ss:WrapText="1"/><Font ss:Size="10" ss:FontName="Tahoma"/>${B}</Style>
-    ${hStyle("h", "#9DC3E6")}
+    ${hStyle("h", "#5BC8F0")}
+    ${hStyle("photo", "#EAB3AB")}
     ${hStyle("pax", "#F4B183")}
-    ${hStyle("r1", "#A9D08E")}${hStyle("r2", "#FFFF00")}${hStyle("r3", "#FF5B5B")}${hStyle("r4", "#8EAADB")}
-    ${hStyle("p1", "#8CD3D3")}${hStyle("p2", "#A9D08E")}${hStyle("p3", "#D9D9D9")}${hStyle("p4", "#C6B5DE")}${hStyle("p5", "#FFE699")}${hStyle("p6", "#F4B183")}${hStyle("p7", "#9DC3E6")}
-    ${hStyle("sum", "#DDEBF7")}
+    ${hStyle("r1", "#AACF37")}${hStyle("r2", "#FFFF00")}${hStyle("r3", "#FF0000")}${hStyle("r4", "#5BC8F0")}
+    ${hStyle("p1", "#3FAE9F")}${hStyle("p2", "#A9D08E")}${hStyle("p3", "#BFBFBF")}${hStyle("p4", "#B4A7D6")}${hStyle("p5", "#FFD966")}${hStyle("p6", "#ED7D31")}${hStyle("p7", "#9DC3E6")}
+    ${hStyle("sum", "#BDD7EE")}
   </Styles>`;
 
   const widths = [28,55,90,95,110, 42,42,42,70, 52, 40,52,40,52,40,52,40,52,40,52,40,52,40,52, 60,70,60,110];
@@ -879,14 +823,14 @@ function buildDailyReportXML(sales, dateStr) {
   const N = (v) => `<Cell ss:StyleID="cell"><Data ss:Type="Number">${v}</Data></Cell>`;
   const E = () => `<Cell ss:StyleID="cell"/>`;
 
-  const title = `<Row ss:Height="28"><Cell ss:MergeAcross="27" ss:StyleID="title"><Data ss:Type="String">${escapeXml("Hanuman Luge - Secondary Product Daily Report " + dateStr)}</Data></Cell></Row>`;
+  const title = `<Row ss:Height="28"><Cell ss:MergeAcross="27" ss:StyleID="title"><Data ss:Type="String">${escapeXml(REPORT_TITLE + " " + dateStr)}</Data></Cell></Row>`;
 
   const hr1 = `<Row ss:Height="22">
     <Cell ss:StyleID="h" ss:MergeDown="2"><Data ss:Type="String">.</Data></Cell>
     <Cell ss:StyleID="h" ss:MergeDown="2"><Data ss:Type="String">Play Time</Data></Cell>
     <Cell ss:StyleID="h" ss:MergeDown="2"><Data ss:Type="String">Source of Customer</Data></Cell>
     <Cell ss:StyleID="h" ss:MergeDown="2"><Data ss:Type="String">Customer Name</Data></Cell>
-    <Cell ss:StyleID="h" ss:MergeDown="2"><Data ss:Type="String">Photographer Staff /VDO cameraman</Data></Cell>
+    <Cell ss:StyleID="photo" ss:MergeDown="2"><Data ss:Type="String">Photographer Staff /VDO cameraman</Data></Cell>
     <Cell ss:StyleID="h" ss:MergeAcross="3" ss:MergeDown="1"><Data ss:Type="String">Program</Data></Cell>
     <Cell ss:StyleID="pax" ss:MergeDown="2"><Data ss:Type="String">No.of Pax</Data></Cell>
     <Cell ss:StyleID="h" ss:MergeAcross="13"><Data ss:Type="String">Package</Data></Cell>
@@ -921,7 +865,7 @@ function buildDailyReportXML(sales, dateStr) {
   </Row>`;
 
   let n = 0;
-  const tRide = [0, 0, 0, 0], tPax = [0, 0, 0, 0, 0, 0, 0], tPrice = [0, 0, 0, 0, 0, 0, 0];
+  const tPax = [0, 0, 0, 0, 0, 0, 0], tPrice = [0, 0, 0, 0, 0, 0, 0];
   let tNoOfPax = 0, grandTotal = 0;
   const dataRows = sales.map(s => {
     n++;
@@ -937,8 +881,7 @@ function buildDailyReportXML(sales, dateStr) {
     // แสดงส่วนลดที่เลือกจริง (ไม่เฉลี่ยทั้งบิล) — เช่น DISCOUNT 20% หรือ DISCOUNT ฿50
     const discLabels = [...new Set(s.items.filter(i => i.disc).map(i => discLabel(i.disc)))];
     const remark = [discLabels.length ? "DISCOUNT " + discLabels.join(", ") : "", others.join(", ")].filter(Boolean).join(" | ");
-    // สะสมยอดรวมท้ายตาราง
-    if (rIdx >= 0) tRide[rIdx]++;
+    // สะสมยอดรวมท้ายตาราง (Program ไม่สรุป)
     tNoOfPax += parseInt(s.noOfPax, 10) || 0;
     for (let i = 0; i < 7; i++) { tPax[i] += pax[i]; tPrice[i] += price[i]; }
     grandTotal += s.total;
@@ -948,17 +891,16 @@ function buildDailyReportXML(sales, dateStr) {
     c.push(s.noOfPax ? N(s.noOfPax) : E()); // No.of Pax
     for (let i = 0; i < 7; i++) { c.push(pax[i] ? N(pax[i]) : E()); c.push(price[i] ? N(Math.round(price[i])) : E()); }
     c.push(N(Math.round(s.total)), S(s.payMethodLabel || ""), s.saler ? S(s.saler) : E(), remark ? S(remark) : E());
-    return `<Row>${c.join("")}</Row>`;
+    return `<Row ss:Height="26">${c.join("")}</Row>`;
   }).join("");
 
-  // แถวสรุปยอดท้ายตาราง
-  const MC = (v) => `<Cell ss:StyleID="sum"><Data ss:Type="String">${escapeXml(String(v))}</Data></Cell>`;
-  const MN = (v) => `<Cell ss:StyleID="sum"><Data ss:Type="Number">${v}</Data></Cell>`;
-  const ME = () => `<Cell ss:StyleID="sum"/>`;
-  const sc = [MC("รวม"), ME(), ME(), ME(), ME()];
-  for (let i = 0; i < 4; i++) sc.push(tRide[i] ? MN(tRide[i]) : ME());
-  sc.push(tNoOfPax ? MN(tNoOfPax) : ME());
-  for (let i = 0; i < 7; i++) { sc.push(tPax[i] ? MN(tPax[i]) : ME()); sc.push(tPrice[i] ? MN(Math.round(tPrice[i])) : ME()); }
+  // แถวสรุปยอดท้ายตาราง — ใส่สีตามหัวคอลัมน์, Program เว้นว่าง (ไม่สรุป)
+  const sCell = (sid, v) => `<Cell ss:StyleID="${sid}">${(v === "" || v == null) ? "" : `<Data ss:Type="Number">${v}</Data>`}</Cell>`;
+  const PKG_STYLE = ["p1", "p2", "p3", "p4", "p5", "p6", "p7"];
+  const sc = [sCell("sum", ""), sCell("sum", ""), sCell("sum", ""), sCell("sum", ""), sCell("photo", "")];
+  sc.push(sCell("r1", ""), sCell("r2", ""), sCell("r3", ""), sCell("r4", "")); // Program: สี แต่ไม่สรุปตัวเลข
+  sc.push(sCell("pax", tNoOfPax || ""));
+  for (let i = 0; i < 7; i++) { sc.push(sCell(PKG_STYLE[i], tPax[i] || "")); sc.push(sCell(PKG_STYLE[i], tPrice[i] ? Math.round(tPrice[i]) : "")); }
   sc.push(`<Cell ss:StyleID="sum" ss:MergeAcross="3"><Data ss:Type="Number">${Math.round(grandTotal)}</Data></Cell>`);
   const summaryRow = `<Row ss:Height="24">${sc.join("")}</Row>`;
 

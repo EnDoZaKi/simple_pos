@@ -54,7 +54,7 @@
 <div id="tab-products" class="layout hidden">
   <div class="card">
     <h2>รายการสินค้า</h2>
-    <button class="btn gray" style="margin-bottom:10px; font-size:13px;" onclick="addPackagePreset()">➕ เติมชุดแพ็กเกจ Hanuman Luge (7 อย่าง)</button>
+    <button class="btn gray" style="margin-bottom:10px; font-size:13px;" onclick="addPackagePreset()">➕ เติมชุดสินค้าตัวอย่าง (7 รายการ)</button>
     <div id="productList"></div>
   </div>
   <div class="card">
@@ -138,8 +138,7 @@
   </div>
   <div class="card">
     <div class="toolbar">
-      <button class="btn green" onclick="exportExcel()">📊 Export Excel (ทั่วไป)</button>
-      <button class="btn" style="background:#0f766e;" onclick="exportDailyReport()">📋 Export รายงานรายวัน (Hanuman Luge)</button>
+      <button class="btn green" onclick="exportDailyReport()">📊 Export รายงานรายวัน (Excel)</button>
       <button class="btn red" onclick="clearHistory()">ล้างประวัติทั้งหมด</button>
     </div>
     <div id="historyList"></div>
@@ -190,8 +189,8 @@
       </div>
       <div class="field" style="flex:1;">
         <label>Source of Customer</label>
-        <input type="text" id="sourceCust" list="sourceList" placeholder="Walk In - HL">
-        <datalist id="sourceList"><option value="Walk In - HL"></option></datalist>
+        <input type="text" id="sourceCust" list="sourceList" placeholder="Walk In">
+        <datalist id="sourceList"><option value="Walk In"></option></datalist>
       </div>
     </div>
     <div class="pay-methods" id="payMethods">
