@@ -18,13 +18,8 @@ function load() {
     { id: uid(), name: "ลด 20 บาท", type: "baht", value: 20 },
   ];
   if (data.products.length === 0) {
-    // ตัวอย่างเริ่มต้น
-    data.products = [
-      { id: uid(), name: "กาแฟร้อน", price: 35 },
-      { id: uid(), name: "กาแฟเย็น", price: 45 },
-      { id: uid(), name: "ชาเขียว", price: 40 },
-      { id: uid(), name: "น้ำเปล่า", price: 10 },
-    ];
+    // เริ่มต้นด้วยชุดสินค้าตามคอลัมน์รายงาน (ราคา 0 ให้ตั้งเอง) — พร้อมลงรายงานทันที
+    data.products = packagePresetDefs().map(makePresetProduct);
     save();
   }
 }
@@ -77,23 +72,14 @@ function renderProductGrid() {
 function addToCart(id) {
   const p = data.products.find(x => x.id === id);
   if (!p) return;
-  if (p.priceMode === "group") {
-    // ราคาตามจำนวนคน — เพิ่มเป็นบรรทัดใหม่เสมอ (แต่ละกลุ่มมีจำนวนคนต่างกัน)
-    const pax = GROUP_TIERS[0].min;
-    const tierPrices = (p.tierPrices || [0, 0, 0]).slice();
-    cart.push({ id: uid(), productId: p.id, name: p.name, mode: "group", qty: 1, pax, tierPrices, price: groupPriceForPax(tierPrices, pax), vat: !!p.vat, disc: null, discId: null });
+  const base = { id: uid(), productId: p.id, name: p.name, price: Number(p.price) || 0, qty: 1, vat: !!p.vat, reportCol: p.reportCol || "", single: !!p.single, disc: null, discId: null };
+  if (p.single) {
+    cart.push(base); // ขายทีละ 1 — เพิ่มบรรทัดใหม่เสมอ ไม่มีปุ่มจำนวน
   } else {
-    const existing = cart.find(c => c.mode !== "group" && c.productId === p.id);
+    const existing = cart.find(c => !c.single && c.productId === p.id);
     if (existing) existing.qty++;
-    else cart.push({ id: uid(), productId: p.id, name: p.name, price: Number(p.price) || 0, qty: 1, mode: "unit", vat: !!p.vat, disc: null, discId: null });
+    else cart.push(base);
   }
-  renderCart();
-}
-function setPax(id, n) {
-  const c = cart.find(x => x.id === id);
-  if (!c) return;
-  c.pax = Math.max(1, Math.floor(parseFloat(n) || 0));
-  c.price = groupPriceForPax(c.tierPrices, c.pax);
   renderCart();
 }
 function changeQty(id, delta) {
@@ -119,34 +105,27 @@ function renderCart() {
   if (cart.length === 0) {
     box.innerHTML = '<p class="empty">ยังไม่มีสินค้าในตะกร้า</p>';
   } else {
-    box.innerHTML = cart.map(c => {
-      const isGroup = c.mode === "group";
-      const priceLine = isGroup
-        ? `ตามจำนวนคน · ช่วง ${tierLabelForPax(c.pax)} = ฿${c.price.toFixed(2)}`
-        : `฿${c.price.toFixed(2)}`;
-      const qtyCtrl = isGroup
-        ? `<div class="qty-ctrl">คน <input type="number" class="pax-input" min="1" value="${c.pax}" onchange="setPax('${c.id}', this.value)"></div>`
-        : `<div class="qty-ctrl">
-            <button onclick="changeQty('${c.id}',-1)">−</button>
-            <span>${c.qty}</span>
-            <button onclick="changeQty('${c.id}',1)">+</button>
-          </div>`;
-      return `
+    box.innerHTML = cart.map(c => `
       <div class="cart-row">
         <div class="name">
           ${escapeHtml(c.name)}${vatBadge(c.vat)}
-          <br><small style="color:var(--muted)">${priceLine}</small>
+          <br><small style="color:var(--muted)">฿${c.price.toFixed(2)}</small>
           ${data.discounts.length ? `<br><select class="line-disc" onchange="setLineDiscount('${c.id}', this.value)">
             <option value="" ${!c.discId ? "selected" : ""}>ไม่ลด</option>
             ${data.discounts.map(d => `<option value="${d.id}" ${c.discId === d.id ? "selected" : ""}>${escapeHtml(d.name)} (${discLabel(d)})</option>`).join("")}
           </select>` : ""}
           ${c.disc ? `<br><small style="color:var(--green)">ลด ${discLabel(c.disc)} = -฿${lineDiscountAmt(c).toFixed(2)}</small>` : ""}
         </div>
-        ${qtyCtrl}
+        ${c.single
+          ? `<div class="qty-ctrl"><span>×1</span></div>`
+          : `<div class="qty-ctrl">
+          <button onclick="changeQty('${c.id}',-1)">−</button>
+          <span>${c.qty}</span>
+          <button onclick="changeQty('${c.id}',1)">+</button>
+        </div>`}
         <div class="line-total">฿${lineCharge(c).toFixed(2)}</div>
         <button class="del" onclick="removeFromCart('${c.id}')">✕</button>
-      </div>`;
-    }).join("");
+      </div>`).join("");
   }
   const added = sumAddedVat(cart);
   document.getElementById("cartVatLine").innerHTML = added > 0
@@ -158,35 +137,26 @@ function cartTotal() { return sumCharge(cart); }
 
 // ---------- Checkout / Payment ----------
 const DEFAULT_CUSTOMER = "ลูกค้าทั่วไป";
+const SOURCE_DEFAULT = "Walk In - HL"; // Source ค่าตายตัว (แก้ที่นี่ที่เดียว)
 let payMethod = "cash";
-let payMode = "cart"; // "cart" | "manual" | "split"
-let splitQueue = []; // [{items, total, index, count}]
-let splitIndex = 0;
 
 function checkout() {
   if (cart.length === 0) { toast("ตะกร้าว่างเปล่า"); return; }
-  payMode = "cart";
   openPayModal();
 }
-function quickSale() { payMode = "manual"; openPayModal(); }
 
 // รายการสินค้าของบิลที่กำลังชำระ (พร้อมส่วนลดรายรายการ)
 function currentPayItems() {
-  if (payMode === "manual") return [{ name: "ขายด่วน", price: manualAmount(), qty: 1, vat: true, disc: null, mode: "unit", pax: null }];
-  if (payMode === "split") return splitQueue[splitIndex].items;
-  return cart.map(c => ({ name: c.name, price: c.price, qty: c.qty, vat: !!c.vat, disc: c.disc || null, mode: c.mode || "unit", pax: c.pax || null }));
+  return cart.map(c => ({ name: c.name, price: c.price, qty: c.qty, vat: !!c.vat, disc: c.disc || null, reportCol: c.reportCol || "" }));
 }
-function manualAmount() { return parseFloat(document.getElementById("payAmountInput").value) || 0; }
 
-// ---- คิดเงินต่อรายการ: หักส่วนลดก่อน แล้วค่อยคิด VAT ----
-// ส่วนลดของรายการ (จากตัวเลือกที่เลือก) ไม่เกินราคาสินค้า
+// ---- คิดเงินต่อรายการ: หักส่วนลดก่อน แล้วค่อยคิด VAT (VAT ต่อสินค้า) ----
 function lineDiscountAmt(i) {
   if (!i.disc) return 0;
   const base = i.price * i.qty;
   const d = i.disc.type === "percent" ? base * i.disc.value / 100 : i.disc.value;
   return Math.max(0, Math.min(d, base));
 }
-// ฐานราคาหลังหักส่วนลด (ก่อนบวก VAT ถ้ายังไม่รวม)
 function lineNetTag(i) { return i.price * i.qty - lineDiscountAmt(i); }
 // i.vat = true  → ราคารวม VAT แล้ว → คิด = ฐานหลังลด, VAT = ฐาน×7/107
 // i.vat = false → ราคายังไม่รวม VAT → คิด = ฐานหลังลด×1.07, VAT = ฐาน×7%
@@ -197,25 +167,24 @@ function sumTag(items)     { return items.reduce((s, i) => s + i.price * i.qty, 
 function sumDiscount(items){ return items.reduce((s, i) => s + lineDiscountAmt(i), 0); }
 function sumAddedVat(items){ return items.reduce((s, i) => s + (i.vat ? 0 : lineNetTag(i) * 0.07), 0); }
 function billVat(items)    { return items.reduce((s, i) => s + lineVat(i), 0); }
-// ป้ายกำกับ VAT: ติ๊ก = รวมแล้ว, ไม่ติ๊ก = บวกเพิ่ม
 function vatBadge(vat) {
-  return vat ? '<span class="vat-badge">รวม VAT</span>' : '<span class="vat-badge add">+VAT</span>';
+  return vat
+    ? '<span class="vat-badge" title="ราคานี้รวม VAT 7% แล้ว (คิดตามราคา)">รวม VAT</span>'
+    : '<span class="vat-badge add" title="ราคายังไม่รวม VAT จะบวก 7% ตอนคิดเงิน">+VAT</span>';
 }
 function discLabel(d) { return d.type === "percent" ? d.value + "%" : "฿" + d.value; }
-
-// ---- ราคาตามจำนวนคน (group tiers) ----
-const GROUP_TIERS = [{ min: 2, max: 4, label: "2-4" }, { min: 5, max: 7, label: "5-7" }, { min: 8, max: 10, label: "8-10" }];
-function tierIndexForPax(pax) {
-  for (let i = 0; i < GROUP_TIERS.length; i++) if (pax >= GROUP_TIERS[i].min && pax <= GROUP_TIERS[i].max) return i;
-  return pax < GROUP_TIERS[0].min ? 0 : GROUP_TIERS.length - 1; // นอกช่วง → ใกล้สุด
-}
-function tierLabelForPax(pax) { return GROUP_TIERS[tierIndexForPax(pax)].label; }
-function groupPriceForPax(tierPrices, pax) { return (tierPrices || [0, 0, 0])[tierIndexForPax(pax)] || 0; }
 
 // เวลารอบ (Play Time) — ปรับเอง/จำเวลาที่พิมพ์ใหม่ได้ และเด้งไปเวลาที่ใกล้ปัจจุบันสุด
 function renderPlayTimes() {
   const sorted = [...data.playTimes].sort();
-  document.getElementById("playTimeList").innerHTML = sorted.map(t => `<option value="${escapeHtml(t)}"></option>`).join("");
+  document.getElementById("playTimeSel").innerHTML =
+    sorted.map(t => `<option value="${escapeHtml(t)}">${escapeHtml(t)}</option>`).join("") +
+    `<option value="__other__">อื่นๆ (พิมพ์เอง)…</option>`;
+}
+function onPlayTimeChange() {
+  const isOther = document.getElementById("playTimeSel").value === "__other__";
+  document.getElementById("playTimeOtherField").classList.toggle("hidden", !isOther);
+  if (isOther) document.getElementById("playTimeOther").focus();
 }
 function nearestPlayTime() {
   const times = (data.playTimes && data.playTimes.length) ? data.playTimes : ["10:00"];
@@ -230,47 +199,33 @@ function nearestPlayTime() {
   return best;
 }
 
-// ยอดที่ต้องชำระของบิลปัจจุบัน (ก่อนปัดเศษ)
-function rawPayable() {
-  if (payMode === "manual") return manualAmount();
-  if (payMode === "split") return splitQueue[splitIndex].total;
-  return cartTotal();
-}
-// ปัดเศษขึ้นเป็นจำนวนเต็มบาท (กันปัญหาทศนิยม float)
+// ยอดที่ต้องชำระ (ก่อนปัดเศษ / ปัดเศษขึ้นเป็นจำนวนเต็มบาท)
+function rawPayable() { return cartTotal(); }
 function roundUpBaht(x) { return Math.ceil(Math.round(x * 100) / 100 - 1e-9); }
-// ยอดที่ต้องชำระจริง (ปัดเศษขึ้นแล้ว)
 function payableAmount() { return roundUpBaht(rawPayable()); }
 
 function openPayModal() {
-  const manual = payMode === "manual";
   payMethod = "cash";
-  const disp = document.getElementById("payTotal");
-  const input = document.getElementById("payAmountInput");
-  let label = manual ? "ระบุยอดที่รับชำระ" : "ยอดที่ต้องชำระ";
-  if (payMode === "split") {
-    const b = splitQueue[splitIndex];
-    label = `บิลที่ ${b.index}/${b.count} — ยอดที่ต้องชำระ`;
-  }
-  document.getElementById("payTotalLabel").textContent = label;
-  disp.classList.toggle("hidden", manual);
-  input.classList.toggle("hidden", !manual);
-  if (manual) input.value = "";
-  else disp.textContent = "฿" + payableAmount().toFixed(2);
+  document.getElementById("payTotalLabel").textContent = "ยอดที่ต้องชำระ";
+  document.getElementById("payTotal").textContent = "฿" + payableAmount().toFixed(2);
   document.querySelectorAll("#payMethods button").forEach(b =>
     b.classList.toggle("active", b.dataset.method === "cash"));
   document.getElementById("cashSection").classList.remove("hidden");
   document.getElementById("cashReceived").value = "";
   document.getElementById("customerName").value = "";
+  document.getElementById("customerField").classList.add("hidden");
+  document.getElementById("custToggle").classList.remove("hidden");
   renderPlayTimes();
-  document.getElementById("playTime").value = nearestPlayTime();
-  document.getElementById("programSel").value = "";
-  document.getElementById("sourceCust").value = "Walk In";
-  // ดึงจำนวนคนจากแพ็กแบบกลุ่มมาใส่ No.of Pax อัตโนมัติ, ไม่มีก็เริ่มที่ 1 (แก้ทับได้)
-  const groupPax = currentPayItems().filter(i => i.mode === "group" && i.pax).map(i => i.pax);
-  document.getElementById("noOfPax").value = groupPax.length ? Math.max(...groupPax) : 1;
+  document.getElementById("playTimeSel").value = nearestPlayTime();
+  document.getElementById("playTimeOther").value = "";
+  document.getElementById("playTimeOtherField").classList.add("hidden");
+  document.getElementById("programSel").value = "RIDE 1";
+  document.getElementById("remarkInput").value = "";
+  document.getElementById("salerWarn").classList.toggle("hidden", !!data.currentSaler);
+  document.getElementById("noOfPax").value = 1; // เริ่มที่ 1 (แก้ทับได้)
   refreshPayUI();
   document.getElementById("payModal").classList.remove("hidden");
-  setTimeout(() => document.getElementById(manual ? "payAmountInput" : "cashReceived").focus(), 50);
+  setTimeout(() => document.getElementById("cashReceived").focus(), 50);
 }
 function refreshPayUI() {
   updatePayDisplay();
@@ -279,7 +234,7 @@ function refreshPayUI() {
 }
 function updatePayDisplay() {
   const raw = rawPayable(), net = payableAmount();
-  if (payMode !== "manual") document.getElementById("payTotal").textContent = "฿" + net.toFixed(2);
+  document.getElementById("payTotal").textContent = "฿" + net.toFixed(2);
   const items = currentPayItems();
   const disc = sumDiscount(items);
   const parts = [];
@@ -334,21 +289,21 @@ function onHeaderSalerChange() {
 }
 function closePayModal() {
   document.getElementById("payModal").classList.add("hidden");
-  payMode = "cart";
-  splitQueue = [];
-  splitIndex = 0;
 }
-// ปิดเมื่อคลิกพื้นหลังมืด หรือกด Esc
-document.getElementById("payModal").addEventListener("click", e => {
-  if (e.target.id === "payModal") closePayModal();
-});
-document.getElementById("splitModal").addEventListener("click", e => {
-  if (e.target.id === "splitModal") closeSplitModal();
-});
+function toggleCustomerField() {
+  document.getElementById("customerField").classList.remove("hidden");
+  document.getElementById("custToggle").classList.add("hidden");
+  document.getElementById("customerName").focus();
+}
+// เมนู ⋯ บนหัว
+function toggleMenu(e) {
+  if (e) e.stopPropagation();
+  document.getElementById("headerMenu").classList.toggle("hidden");
+}
+document.addEventListener("click", () => document.getElementById("headerMenu").classList.add("hidden"));
+// ปิดได้เฉพาะปุ่มยกเลิก หรือกด Esc (คลิกนอกกรอบไม่ปิด กันเผลอ)
 document.addEventListener("keydown", e => {
-  if (e.key !== "Escape") return;
-  if (!document.getElementById("payModal").classList.contains("hidden")) closePayModal();
-  else if (!document.getElementById("splitModal").classList.contains("hidden")) closeSplitModal();
+  if (e.key === "Escape" && !document.getElementById("payModal").classList.contains("hidden")) closePayModal();
 });
 
 document.querySelectorAll("#payMethods button").forEach(b => {
@@ -399,10 +354,12 @@ function confirmPayment() {
   const discount = sumDiscount(items);
   const noOfPax = parseInt(document.getElementById("noOfPax").value, 10) || "";
   const saler = data.currentSaler || "";
-  const playTime = document.getElementById("playTime").value.trim();
+  const ptSel = document.getElementById("playTimeSel").value;
+  const playTime = ptSel === "__other__" ? document.getElementById("playTimeOther").value.trim() : ptSel;
   if (playTime && !data.playTimes.includes(playTime)) data.playTimes.push(playTime);
   const program = document.getElementById("programSel").value;
-  const source = document.getElementById("sourceCust").value.trim();
+  const source = SOURCE_DEFAULT;
+  const remark = document.getElementById("remarkInput").value.trim();
   const sale = {
     id: uid(),
     datetime: new Date().toISOString(),
@@ -412,6 +369,7 @@ function confirmPayment() {
     playTime: playTime,
     source: source,
     program: program,
+    remark: remark,
     items: items,
     subtotal: subtotal,
     discount: discount,
@@ -425,123 +383,9 @@ function confirmPayment() {
   data.sales.push(sale);
   save();
   const changeMsg = sale.change > 0 ? " | เงินทอน ฿" + sale.change.toFixed(2) : "";
-
-  // โหมดแยกบิล: บันทึกบิลนี้ ตัดของออกจากตะกร้า แล้วไปบิลถัดไป
-  if (payMode === "split") {
-    deductFromCart(items);
-    renderCart();
-    splitIndex++;
-    if (splitIndex < splitQueue.length) {
-      toast(`บันทึกบิลที่ ${splitIndex}/${splitQueue.length} แล้ว${changeMsg}`);
-      openPayModal(); // ชำระบิลถัดไป (ไม่ปิด modal)
-      return;
-    }
-    toast("ชำระครบทุกบิลแล้ว 🎉");
-    closePayModal();
-    return;
-  }
-
-  const wasCart = payMode === "cart";
   closePayModal();
   toast("ชำระด้วย" + methodLabel + " ฿" + total.toFixed(2) + changeMsg);
-  if (wasCart) clearCart();
-}
-
-function deductFromCart(items) {
-  items.forEach(it => {
-    const line = cart.find(c => c.name === it.name && c.price === it.price);
-    if (line) {
-      line.qty -= it.qty;
-      if (line.qty <= 0) cart = cart.filter(c => c !== line);
-    }
-  });
-}
-
-// ---------- Split bill (แยกตามรายการ) ----------
-let splitBillCount = 2;
-let splitAlloc = []; // splitAlloc[lineIndex][billIndex] = จำนวนชิ้น
-
-function openSplit() {
-  if (cart.length === 0) { toast("ตะกร้าว่างเปล่า"); return; }
-  splitBillCount = 2;
-  splitAlloc = cart.map(c => {
-    const arr = new Array(splitBillCount).fill(0);
-    arr[0] = c.qty; // เริ่มต้นยัดทุกชิ้นไว้บิลแรก
-    return arr;
-  });
-  renderSplit();
-  document.getElementById("splitModal").classList.remove("hidden");
-}
-function closeSplitModal() { document.getElementById("splitModal").classList.add("hidden"); }
-
-function changeBillCount(d) {
-  const next = splitBillCount + d;
-  if (next < 2 || next > 6) return;
-  splitBillCount = next;
-  splitAlloc = splitAlloc.map((arr, i) => {
-    const na = new Array(splitBillCount).fill(0);
-    for (let j = 0; j < Math.min(arr.length, splitBillCount); j++) na[j] = arr[j];
-    const assigned = na.reduce((s, x) => s + x, 0);
-    const diff = cart[i].qty - assigned; // ลดจำนวนบิลแล้วมีของค้าง → ยัดกลับบิลแรก
-    if (diff !== 0) na[0] = Math.max(0, na[0] + diff);
-    return na;
-  });
-  renderSplit();
-}
-function onAllocInput(li, j, val) {
-  splitAlloc[li][j] = Math.max(0, Math.floor(parseFloat(val) || 0));
-  updateSplitSummary();
-}
-function renderSplit() {
-  document.getElementById("splitBillCount").textContent = splitBillCount;
-  const head = `<div class="split-head"><div class="name"></div><div class="split-inputs">${
-    Array.from({ length: splitBillCount }, (_, j) => `<span>บิล ${j + 1}</span>`).join("")
-  }</div></div>`;
-  const rows = cart.map((c, li) => `
-    <div class="split-row">
-      <div class="name">${escapeHtml(c.name)} <small style="color:var(--muted)">฿${c.price.toFixed(2)} × ${c.qty}</small></div>
-      <div class="split-inputs">
-        ${Array.from({ length: splitBillCount }, (_, j) =>
-          `<input type="number" min="0" step="1" value="${splitAlloc[li][j]}" oninput="onAllocInput(${li},${j},this.value)">`).join("")}
-      </div>
-    </div>`).join("");
-  document.getElementById("splitTable").innerHTML = head + rows;
-  updateSplitSummary();
-}
-function updateSplitSummary() {
-  const totals = new Array(splitBillCount).fill(0);
-  const warns = [];
-  cart.forEach((c, li) => {
-    const assigned = splitAlloc[li].reduce((s, x) => s + x, 0);
-    if (assigned !== c.qty) warns.push(`• ${escapeHtml(c.name)}: จัดสรร ${assigned}/${c.qty} ชิ้น`);
-    splitAlloc[li].forEach((q, j) => totals[j] += lineCharge({ price: c.price, qty: q, vat: c.vat, disc: c.disc || null }));
-  });
-  const activeBills = totals.filter(t => t > 0).length;
-  let html = `<div>${totals.map((t, j) => `บิล ${j + 1}: <b>฿${t.toFixed(2)}</b>`).join(" &nbsp;·&nbsp; ")}</div>`;
-  if (warns.length) html += `<div class="warn">⚠ ยังจัดสรรไม่ครบ:<br>${warns.join("<br>")}</div>`;
-  else if (activeBills < 2) html += `<div class="warn">⚠ ต้องมีอย่างน้อย 2 บิลที่มียอดเงิน</div>`;
-  document.getElementById("splitSummary").innerHTML = html;
-  document.getElementById("splitConfirmBtn").disabled = warns.length > 0 || activeBills < 2;
-}
-function startSplitCheckout() {
-  const bills = [];
-  for (let j = 0; j < splitBillCount; j++) {
-    const items = [];
-    cart.forEach((c, li) => {
-      const q = splitAlloc[li][j];
-      if (q > 0) items.push({ name: c.name, price: c.price, qty: q, vat: !!c.vat, disc: c.disc || null, mode: c.mode || "unit", pax: c.pax || null });
-    });
-    if (items.length) {
-      bills.push({ items, total: sumCharge(items) });
-    }
-  }
-  if (bills.length < 2) { toast("ต้องมีอย่างน้อย 2 บิล"); return; }
-  bills.forEach((b, i) => { b.index = i + 1; b.count = bills.length; });
-  closeSplitModal();
-  payMode = "split";
-  splitQueue = bills;
-  splitIndex = 0;
-  openPayModal();
+  clearCart();
 }
 
 // ---------- Products management ----------
@@ -560,35 +404,30 @@ function renderProductList() {
     </div>`).join("");
 }
 // ป้ายราคาในลิสต์/ปุ่มสินค้า
-function prodPriceLabel(p) {
-  if (p.priceMode === "group") return `ตามคน ฿${(p.tierPrices || []).map(x => Number(x) || 0).join("/")}`;
-  return "฿" + (Number(p.price) || 0).toFixed(2);
-}
-function onPriceModeChange() {
-  const group = document.getElementById("prodPriceMode").value === "group";
-  document.getElementById("unitPriceField").classList.toggle("hidden", group);
-  document.getElementById("groupPriceFields").classList.toggle("hidden", !group);
+function prodPriceLabel(p) { return "฿" + (Number(p.price) || 0).toFixed(2); }
+// ตัดเลขนำหน้าออก (เช่น "1. Go Pro Rental" → "Go Pro Rental") ใช้โชว์/ตั้งชื่อ ส่วนหัว Excel ยังใช้เลขเดิม
+function pkgLabel(c) { return c.replace(/^\s*\d+\.?\s*/, ""); }
+// เติมตัวเลือก "ลงคอลัมน์ในรายงาน" จาก PKG_COLS (value = ชื่อเต็มไว้ map, ข้อความ = ตัดเลข)
+function renderReportColSelect() {
+  const sel = document.getElementById("prodReportCol");
+  if (!sel) return;
+  sel.innerHTML = `<option value="">— ไม่ลงรายงาน —</option>` +
+    PKG_COLS.map(c => `<option value="${escapeHtml(c)}">${escapeHtml(pkgLabel(c))}</option>`).join("");
 }
 function saveProduct() {
   const name = document.getElementById("prodName").value.trim();
+  const price = Math.round(parseFloat(document.getElementById("prodPrice").value));
   const vat = document.getElementById("prodVat").checked;
-  const mode = document.getElementById("prodPriceMode").value;
+  const reportCol = document.getElementById("prodReportCol").value;
+  const single = document.getElementById("prodSingle").checked;
   const editId = document.getElementById("editProdId").value;
   if (!name) { toast("กรุณากรอกชื่อสินค้า"); return; }
-  let fields;
-  if (mode === "group") {
-    const tp = ["prodP1", "prodP2", "prodP3"].map(id => parseFloat(document.getElementById(id).value) || 0);
-    fields = { priceMode: "group", tierPrices: tp };
-  } else {
-    const price = parseFloat(document.getElementById("prodPrice").value);
-    if (isNaN(price) || price < 0) { toast("กรุณากรอกราคาให้ถูกต้อง"); return; }
-    fields = { priceMode: "unit", price };
-  }
+  if (isNaN(price) || price < 0) { toast("กรุณากรอกราคาให้ถูกต้อง"); return; }
   if (editId) {
     const p = data.products.find(x => x.id === editId);
-    if (p) { p.name = name; p.vat = vat; p.priceMode = fields.priceMode; p.price = fields.price; p.tierPrices = fields.tierPrices; }
+    if (p) { p.name = name; p.price = price; p.vat = vat; p.reportCol = reportCol; p.single = single; }
   } else {
-    data.products.push(Object.assign({ id: uid(), name, vat }, fields));
+    data.products.push({ id: uid(), name, price, vat, reportCol, single });
   }
   save();
   resetProdForm();
@@ -602,13 +441,9 @@ function editProduct(id) {
   document.getElementById("editProdId").value = p.id;
   document.getElementById("prodName").value = p.name;
   document.getElementById("prodVat").checked = !!p.vat;
-  document.getElementById("prodPriceMode").value = p.priceMode === "group" ? "group" : "unit";
-  document.getElementById("prodPrice").value = p.priceMode === "group" ? "" : (p.price != null ? p.price : "");
-  const tp = p.tierPrices || [0, 0, 0];
-  document.getElementById("prodP1").value = tp[0] || "";
-  document.getElementById("prodP2").value = tp[1] || "";
-  document.getElementById("prodP3").value = tp[2] || "";
-  onPriceModeChange();
+  document.getElementById("prodSingle").checked = !!p.single;
+  document.getElementById("prodPrice").value = p.price != null ? p.price : "";
+  document.getElementById("prodReportCol").value = p.reportCol || "";
   document.getElementById("prodFormTitle").textContent = "แก้ไขสินค้า";
   document.getElementById("cancelEditBtn").classList.remove("hidden");
 }
@@ -616,12 +451,9 @@ function resetProdForm() {
   document.getElementById("editProdId").value = "";
   document.getElementById("prodName").value = "";
   document.getElementById("prodPrice").value = "";
-  document.getElementById("prodP1").value = "";
-  document.getElementById("prodP2").value = "";
-  document.getElementById("prodP3").value = "";
+  document.getElementById("prodReportCol").value = "";
   document.getElementById("prodVat").checked = false;
-  document.getElementById("prodPriceMode").value = "unit";
-  onPriceModeChange();
+  document.getElementById("prodSingle").checked = false;
   document.getElementById("prodFormTitle").textContent = "เพิ่มสินค้า";
   document.getElementById("cancelEditBtn").classList.add("hidden");
 }
@@ -632,24 +464,25 @@ function deleteProduct(id) {
   renderProductList();
   renderProductGrid();
 }
-// เติมสินค้าตามคอลัมน์ Package ของรายงาน (ชื่อตรงกับ PKG_COLS เพื่อ map อัตโนมัติ)
-// GROUP_PKG_INDEX = ดัชนีคอลัมน์ที่คิดราคาตามจำนวนคน (ปรับตามฟอร์มร้าน)
-const GROUP_PKG_INDEX = 1;
-function addPackagePreset() {
-  let added = 0;
-  PKG_COLS.forEach((name, i) => {
-    if (data.products.some(p => drNorm(p.name) === drNorm(name))) return;
-    const prod = { id: uid(), name, vat: true };
-    if (i === GROUP_PKG_INDEX) { prod.priceMode = "group"; prod.tierPrices = [0, 0, 0]; }
-    else { prod.priceMode = "unit"; prod.price = 0; }
-    data.products.push(prod);
-    added++;
-  });
-  if (!added) { toast("มีสินค้าครบตามคอลัมน์แล้ว"); return; }
-  save();
-  renderProductList();
-  renderProductGrid();
-  toast(`เพิ่ม ${added} รายการแล้ว — อย่าลืมตั้งราคาแต่ละตัว`);
+// ชุดสินค้าตัวอย่างตามคอลัมน์รายงาน — Luge Photo แยกเป็น 4 รายการ (ตามช่วงคน)
+// แต่ละรายการเป็นสินค้าปกติ (ราคาตั้งเอง) + link ลงคอลัมน์รายงานด้วย reportCol
+function packagePresetDefs() {
+  const LUGE = PKG_COLS[1]; // คอลัมน์ "Luge Photo"
+  return [
+    { name: pkgLabel(PKG_COLS[0]), reportCol: PKG_COLS[0] },
+    { name: "Luge Photo (1 คน)", reportCol: LUGE, single: true },
+    { name: "Luge Photo (2-4 คน)", reportCol: LUGE, single: true },
+    { name: "Luge Photo (5-7 คน)", reportCol: LUGE, single: true },
+    { name: "Luge Photo (8-10 คน)", reportCol: LUGE, single: true },
+    { name: pkgLabel(PKG_COLS[2]), reportCol: PKG_COLS[2] },
+    { name: pkgLabel(PKG_COLS[3]), reportCol: PKG_COLS[3] },
+    { name: pkgLabel(PKG_COLS[4]), reportCol: PKG_COLS[4] },
+    { name: pkgLabel(PKG_COLS[5]), reportCol: PKG_COLS[5] },
+    { name: pkgLabel(PKG_COLS[6]), reportCol: PKG_COLS[6] },
+  ];
+}
+function makePresetProduct(d) {
+  return { id: uid(), name: d.name, price: 0, vat: true, reportCol: d.reportCol, single: !!d.single };
 }
 
 // ---------- Discount presets (ตัวเลือกส่วนลด) ----------
@@ -669,7 +502,7 @@ function renderDiscountList() {
 function saveDiscount() {
   const name = document.getElementById("discName").value.trim();
   const type = document.getElementById("discTypeSel").value;
-  const value = parseFloat(document.getElementById("discValueInput").value);
+  const value = Math.round(parseFloat(document.getElementById("discValueInput").value));
   const editId = document.getElementById("editDiscId").value;
   if (!name) { toast("กรุณากรอกชื่อส่วนลด"); return; }
   if (isNaN(value) || value <= 0) { toast("กรุณากรอกค่าส่วนลดให้ถูกต้อง"); return; }
@@ -747,12 +580,12 @@ function renderHistory() {
       </summary>
       <table style="margin-top:8px;">
         <tr><th>สินค้า</th><th class="num">ราคา</th><th class="num">จำนวน</th><th class="num">รวม</th></tr>
-        ${s.items.map(i => `<tr><td>${escapeHtml(i.name)}${vatBadge(i.vat)}${i.disc ? `<br><small style="color:var(--green)">ลด ${discLabel(i.disc)} = -฿${lineDiscountAmt(i).toFixed(2)}</small>` : ""}</td><td class="num">฿${i.price.toFixed(2)}</td><td class="num">${i.mode === "group" ? (i.pax || 0) + " คน" : i.qty}</td><td class="num">฿${lineCharge(i).toFixed(2)}</td></tr>`).join("")}
+        ${s.items.map(i => `<tr><td>${escapeHtml(i.name)}${vatBadge(i.vat)}${i.disc ? `<br><small style="color:var(--green)">ลด ${discLabel(i.disc)} = -฿${lineDiscountAmt(i).toFixed(2)}</small>` : ""}</td><td class="num">฿${i.price.toFixed(2)}</td><td class="num">${i.qty}</td><td class="num">฿${lineCharge(i).toFixed(2)}</td></tr>`).join("")}
       </table>
       ${s.discount ? `<div style="margin-top:8px;font-size:14px;color:var(--muted)">ราคาสินค้า ฿${(s.subtotal||s.total).toFixed(2)} · ส่วนลดรวม -฿${s.discount.toFixed(2)}</div>` : ""}
       ${s.vat ? `<div style="margin-top:8px;font-size:14px;color:var(--muted)">รวม VAT 7% ในยอด ฿${s.vat.toFixed(2)}</div>` : ""}
       <div style="margin-top:8px;font-size:14px;color:var(--muted)">
-        ${[s.playTime ? "เวลา " + escapeHtml(s.playTime) : "", s.program ? escapeHtml(s.program) : "", s.noOfPax ? s.noOfPax + " คน" : "", s.source ? escapeHtml(s.source) : "", s.saler ? "พนักงาน " + escapeHtml(s.saler) : ""].filter(Boolean).join(" · ")}
+        ${[s.playTime ? "เวลา " + escapeHtml(s.playTime) : "", s.program ? escapeHtml(s.program) : "", s.noOfPax ? s.noOfPax + " คน" : "", s.source ? escapeHtml(s.source) : "", s.saler ? "พนักงาน " + escapeHtml(s.saler) : "", s.remark ? "หมายเหตุ: " + escapeHtml(s.remark) : ""].filter(Boolean).join(" · ")}
       </div>
       <div style="margin-top:8px;font-size:14px;color:var(--muted)">
         วิธีชำระ: ${escapeHtml(s.payMethodLabel || "-")}
@@ -871,16 +704,16 @@ function buildDailyReportXML(sales, dateStr) {
     n++;
     const pax = [0, 0, 0, 0, 0, 0, 0], price = [0, 0, 0, 0, 0, 0, 0], others = [];
     s.items.forEach(it => {
-      const nm = drNorm(it.name);
-      const cnt = it.mode === "group" ? (it.pax || 0) : it.qty; // Pax = จำนวนคน(กลุ่ม) / จำนวนชิ้น-รูป(ปกติ)
-      const pi = PKG_NORM.findIndex(x => x === nm || nm.includes(x) || x.includes(nm));
-      if (pi >= 0) { pax[pi] += cnt; price[pi] += lineCharge(it); }
+      // ลงคอลัมน์ตาม reportCol ที่ผูกไว้ (ถ้าไม่มี ลองเทียบชื่อกับ PKG_COLS)
+      let pi = it.reportCol ? PKG_COLS.indexOf(it.reportCol) : -1;
+      if (pi < 0) { const nm = drNorm(it.name); pi = PKG_NORM.findIndex(x => x === nm); }
+      if (pi >= 0) { pax[pi] += it.qty; price[pi] += lineCharge(it); }
       else others.push(it.name + "×" + it.qty);
     });
     const rIdx = RIDE_COLS.indexOf(s.program || ""); // Program: เลือก 1 ไรด์ → ติ๊ก ✓
     // แสดงส่วนลดที่เลือกจริง (ไม่เฉลี่ยทั้งบิล) — เช่น DISCOUNT 20% หรือ DISCOUNT ฿50
     const discLabels = [...new Set(s.items.filter(i => i.disc).map(i => discLabel(i.disc)))];
-    const remark = [discLabels.length ? "DISCOUNT " + discLabels.join(", ") : "", others.join(", ")].filter(Boolean).join(" | ");
+    const remark = [discLabels.length ? "DISCOUNT " + discLabels.join(", ") : "", s.remark || "", others.join(", ")].filter(Boolean).join(" | ");
     // สะสมยอดรวมท้ายตาราง (Program ไม่สรุป)
     tNoOfPax += parseInt(s.noOfPax, 10) || 0;
     for (let i = 0; i < 7; i++) { tPax[i] += pax[i]; tPrice[i] += price[i]; }
@@ -970,7 +803,7 @@ function toast(msg) {
   clearTimeout(toastTimer);
   toastTimer = setTimeout(() => el.classList.remove("show"), 2200);
 }
-function renderAll() { renderSalerSelect(); renderProductGrid(); renderCart(); renderProductList(); renderDiscountList(); renderHistory(); }
+function renderAll() { renderSalerSelect(); renderReportColSelect(); renderProductGrid(); renderCart(); renderProductList(); renderDiscountList(); renderHistory(); }
 
 // ---------- Init ----------
 load();

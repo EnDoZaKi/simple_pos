@@ -23,8 +23,13 @@
   <div class="spacer"></div>
   <select id="salerSelect" class="saler-select" onchange="onHeaderSalerChange()" title="พนักงานขายที่กำลังทำงาน"></select>
   <button class="theme-toggle" id="themeToggle" onclick="toggleTheme()" title="สลับธีมขาว/ดำ">🌙</button>
-  <button class="btn gray" onclick="exportJSON()">💾 สำรอง JSON</button>
-  <button class="btn gray" onclick="document.getElementById('importFile').click()">📂 นำเข้า JSON</button>
+  <div class="menu-wrap">
+    <button class="theme-toggle" onclick="toggleMenu(event)" title="เมนู">⋯</button>
+    <div class="menu hidden" id="headerMenu">
+      <button onclick="exportJSON(); toggleMenu()">💾 สำรอง JSON</button>
+      <button onclick="document.getElementById('importFile').click(); toggleMenu()">📂 นำเข้า JSON</button>
+    </div>
+  </div>
   <input type="file" id="importFile" accept=".json" class="hidden" onchange="importJSON(event)">
 </header>
 
@@ -45,8 +50,6 @@
       <button class="btn green big block" onclick="checkout()">✔ ชำระเงิน</button>
       <button class="btn gray big" onclick="clearCart()">ล้าง</button>
     </div>
-    <button class="btn block" style="margin-top:8px; background:#0f766e;" onclick="quickSale()">⚡ ขายด่วน / ระบุยอดเอง</button>
-    <button class="btn block" style="margin-top:8px; background:#7c3aed;" onclick="openSplit()">🧾 แยกบิล / จ่ายแยกตามรายการ</button>
   </div>
 </div>
 
@@ -54,7 +57,6 @@
 <div id="tab-products" class="layout hidden">
   <div class="card">
     <h2>รายการสินค้า</h2>
-    <button class="btn gray" style="margin-bottom:10px; font-size:13px;" onclick="addPackagePreset()">➕ เติมชุดสินค้าตัวอย่าง (7 รายการ)</button>
     <div id="productList"></div>
   </div>
   <div class="card">
@@ -65,26 +67,20 @@
       <input type="text" id="prodName" placeholder="เช่น กาแฟเย็น">
     </div>
     <div class="field">
-      <label>รูปแบบราคา</label>
-      <select id="prodPriceMode" onchange="onPriceModeChange()">
-        <option value="unit">ต่อชิ้น / ต่อรูป (ราคาเดียว)</option>
-        <option value="group">ตามจำนวนคน (2-4 / 5-7 / 8-10)</option>
-      </select>
-    </div>
-    <div class="field" id="unitPriceField">
       <label>ราคา (บาท)</label>
-      <input type="number" id="prodPrice" placeholder="0" min="0" step="0.01">
+      <input type="number" id="prodPrice" placeholder="0" min="0" step="1" inputmode="numeric">
     </div>
-    <div id="groupPriceFields" class="hidden">
-      <div style="display:flex; gap:8px;">
-        <div class="field" style="flex:1;"><label>ราคา 2-4 คน</label><input type="number" id="prodP1" min="0" step="0.01" placeholder="0"></div>
-        <div class="field" style="flex:1;"><label>ราคา 5-7 คน</label><input type="number" id="prodP2" min="0" step="0.01" placeholder="0"></div>
-        <div class="field" style="flex:1;"><label>ราคา 8-10 คน</label><input type="number" id="prodP3" min="0" step="0.01" placeholder="0"></div>
-      </div>
+    <div class="field">
+      <label>ลงคอลัมน์ในรายงาน (ไม่บังคับ)</label>
+      <select id="prodReportCol"></select>
     </div>
     <label class="vat-check">
       <input type="checkbox" id="prodVat">
-      <span>ราคานี้รวม VAT 7% แล้ว<br><small style="color:var(--muted)">ไม่ติ๊ก = ราคายังไม่รวม ระบบจะบวก VAT 7% เพิ่มตอนคิดเงิน</small></span>
+      <span>ราคานี้รวม VAT 7% แล้ว<br><small style="color:var(--muted)">ไม่ติ๊ก = ราคายังไม่รวม จะบวก VAT 7% ตอนคิดเงิน</small></span>
+    </label>
+    <label class="vat-check">
+      <input type="checkbox" id="prodSingle">
+      <span>ขายทีละ 1 (ไม่ต้องเลือกจำนวน)<br><small style="color:var(--muted)">เหมาะกับแพ็กที่แยกช่วงไว้แล้ว เช่น Luge Photo</small></span>
     </label>
     <div style="display:flex; gap:8px;">
       <button class="btn block" onclick="saveProduct()">บันทึก</button>
@@ -109,15 +105,15 @@
     </div>
     <div style="display:flex; gap:8px;">
       <div class="field" style="flex:1;">
+        <label>จำนวน</label>
+        <input type="number" id="discValueInput" min="0" step="1" inputmode="numeric" placeholder="0">
+      </div>
+      <div class="field" style="flex:1;">
         <label>แบบ</label>
         <select id="discTypeSel">
           <option value="percent">% เปอร์เซ็นต์</option>
           <option value="baht">฿ บาท</option>
         </select>
-      </div>
-      <div class="field" style="flex:1;">
-        <label>ค่า</label>
-        <input type="number" id="discValueInput" min="0" step="1" placeholder="0">
       </div>
     </div>
     <div style="display:flex; gap:8px;">
@@ -148,50 +144,49 @@
 <!-- ===== PAYMENT MODAL ===== -->
 <div id="payModal" class="modal-backdrop hidden">
   <div class="modal">
+    <button class="modal-close" onclick="closePayModal()" title="ปิด">✕</button>
     <h2>ชำระเงิน</h2>
     <div class="pay-total">
       <div class="label" id="payTotalLabel">ยอดที่ต้องชำระ</div>
       <div class="amount" id="payTotal">฿0.00</div>
-      <input type="number" id="payAmountInput" class="pay-amount-input hidden"
-        placeholder="0.00" min="0" step="0.01" oninput="refreshPayUI()">
     </div>
     <div class="discount-box">
       <div class="discount-summary" id="discountSummary"></div>
       <div class="vat-note" id="vatNote"></div>
     </div>
-    <div class="field">
-      <label>ชื่อลูกค้า (ไม่บังคับ)</label>
-      <input type="text" id="customerName" placeholder="เว้นว่างได้ — จะใช้ &quot;ลูกค้าทั่วไป&quot;">
+    <div id="salerWarn" class="saler-warn hidden">⚠️ ยังไม่ได้เลือกพนักงานขาย — เลือกที่มุมขวาบน</div>
+    <button type="button" class="link-btn" id="custToggle" onclick="toggleCustomerField()">+ ใส่ชื่อลูกค้า</button>
+    <div class="field hidden" id="customerField">
+      <label>ชื่อลูกค้า</label>
+      <input type="text" id="customerName" placeholder="เว้นว่าง = ลูกค้าทั่วไป">
     </div>
     <div style="display:flex; gap:8px;">
       <div class="field" style="flex:1;">
         <label>เวลา (Play Time)</label>
-        <input type="text" id="playTime" list="playTimeList" placeholder="เลือก/พิมพ์เวลา">
-        <datalist id="playTimeList">
-          <option value="10:00"></option><option value="13:00"></option><option value="15:00"></option>
-        </datalist>
+        <select id="playTimeSel" onchange="onPlayTimeChange()"></select>
       </div>
       <div class="field" style="flex:1;">
         <label>จำนวนลูกค้า (No.of Pax)</label>
-        <input type="number" id="noOfPax" min="0" step="1" placeholder="เช่น 6">
+        <input type="number" id="noOfPax" min="0" step="1" inputmode="numeric" placeholder="เช่น 6">
       </div>
     </div>
-    <div style="display:flex; gap:8px;">
-      <div class="field" style="flex:1;">
-        <label>Program (ไรด์)</label>
-        <select id="programSel">
-          <option value="">— ไม่เลือก —</option>
-          <option value="RIDE 1">RIDE 1</option>
-          <option value="RIDE 2">RIDE 2</option>
-          <option value="RIDE 3">RIDE 3</option>
-          <option value="UNLIMITED DOUBLING">UNLIMITED DOUBLING</option>
-        </select>
-      </div>
-      <div class="field" style="flex:1;">
-        <label>Source of Customer</label>
-        <input type="text" id="sourceCust" list="sourceList" placeholder="Walk In">
-        <datalist id="sourceList"><option value="Walk In"></option></datalist>
-      </div>
+    <div class="field hidden" id="playTimeOtherField">
+      <label>ระบุเวลาอื่น</label>
+      <input type="text" id="playTimeOther" placeholder="เช่น 11:30">
+    </div>
+    <div class="field">
+      <label>Program (ไรด์)</label>
+      <select id="programSel">
+        <option value="">— ไม่เลือก —</option>
+        <option value="RIDE 1">RIDE 1</option>
+        <option value="RIDE 2">RIDE 2</option>
+        <option value="RIDE 3">RIDE 3</option>
+        <option value="UNLIMITED DOUBLING">UNLIMITED DOUBLING</option>
+      </select>
+    </div>
+    <div class="field">
+      <label>หมายเหตุ (Remark) — ไม่บังคับ</label>
+      <input type="text" id="remarkInput" placeholder="พิมพ์หมายเหตุเพิ่มเติม">
     </div>
     <div class="pay-methods" id="payMethods">
       <button data-method="cash" class="active">💵 CASH</button>
@@ -202,35 +197,12 @@
       <div class="quick-cash" id="quickCash"></div>
       <div class="field cash-input">
         <label>รับเงินมา (บาท)</label>
-        <input type="number" id="cashReceived" placeholder="0" min="0" step="0.01" oninput="updateChange()" onkeydown="if(event.key==='Enter')confirmPayment()">
+        <input type="number" id="cashReceived" placeholder="0" min="0" step="1" inputmode="numeric" oninput="updateChange()" onkeydown="if(event.key==='Enter')confirmPayment()">
       </div>
       <div class="change-row" id="changeRow"><span>เงินทอน</span><span id="changeAmount">฿0.00</span></div>
     </div>
-    <div style="display:flex; gap:8px; margin-top:8px;">
+    <div style="margin-top:8px;">
       <button class="btn green big block" id="confirmPayBtn" onclick="confirmPayment()">✔ ยืนยันการชำระ</button>
-      <button class="btn gray big" onclick="closePayModal()">ยกเลิก</button>
-    </div>
-  </div>
-</div>
-
-<!-- ===== SPLIT MODAL ===== -->
-<div id="splitModal" class="modal-backdrop hidden">
-  <div class="modal" style="max-width:560px;">
-    <h2>แยกบิล / จ่ายแยกตามรายการ</h2>
-    <p style="margin:0 0 12px; font-size:13px; color:var(--muted);">ระบุจำนวนสินค้าแต่ละรายการว่าจะเข้าบิลไหน แล้วชำระทีละบิล</p>
-    <div style="display:flex; align-items:center; gap:10px; margin-bottom:12px;">
-      <span style="font-weight:600;">จำนวนบิล</span>
-      <div class="qty-ctrl">
-        <button onclick="changeBillCount(-1)">−</button>
-        <span id="splitBillCount">2</span>
-        <button onclick="changeBillCount(1)">+</button>
-      </div>
-    </div>
-    <div id="splitTable" style="max-height:45vh; overflow:auto;"></div>
-    <div class="split-summary" id="splitSummary"></div>
-    <div style="display:flex; gap:8px; margin-top:12px;">
-      <button class="btn green big block" id="splitConfirmBtn" onclick="startSplitCheckout()">➡ ชำระทีละบิล</button>
-      <button class="btn gray big" onclick="closeSplitModal()">ยกเลิก</button>
     </div>
   </div>
 </div>
