@@ -3,7 +3,8 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>Simple POS</title>
+<title>LocalPOS</title>
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>%F0%9F%A7%BE</text></svg>">
 <link rel="stylesheet" href="style.css">
 <script>
   // ตั้งธีมทันทีก่อนวาดหน้า เพื่อไม่ให้กระพริบขาว
@@ -13,15 +14,13 @@
 <body>
 
 <header>
-  <h1>🧾 Simple POS</h1>
+  <h1>🧾 LocalPOS</h1>
   <div class="tabs">
-    <button class="tab active" data-tab="sale">ขายสินค้า</button>
-    <button class="tab" data-tab="products">จัดการสินค้า</button>
-    <button class="tab" data-tab="discounts">ส่วนลด</button>
-    <button class="tab" data-tab="history">ประวัติการขาย</button>
+    <button class="tab active" data-tab="sale"><span class="tab-ico">🛒</span><span class="tab-label">ขายสินค้า</span></button>
+    <button class="tab" data-tab="history"><span class="tab-ico">📊</span><span class="tab-label">ประวัติการขาย</span></button>
+    <button class="tab" data-tab="settings"><span class="tab-ico">⚙️</span><span class="tab-label">ตั้งค่า</span></button>
   </div>
   <div class="spacer"></div>
-  <select id="salerSelect" class="saler-select" onchange="onHeaderSalerChange()" title="พนักงานขายที่กำลังทำงาน"></select>
   <button class="theme-toggle" id="themeToggle" onclick="toggleTheme()" title="สลับธีมขาว/ดำ">🌙</button>
   <div class="menu-wrap">
     <button class="theme-toggle" onclick="toggleMenu(event)" title="เมนู">⋯</button>
@@ -53,6 +52,15 @@
   </div>
 </div>
 
+<!-- ===== SETTINGS (รวมแท็บตั้งค่า) ===== -->
+<div id="tab-settings" class="hidden">
+  <div class="subtabs">
+    <button class="subtab active" data-subtab="products" title="จัดการสินค้า"><span class="tab-ico">📦</span><span class="tab-label">จัดการสินค้า</span></button>
+    <button class="subtab" data-subtab="discounts" title="ส่วนลด"><span class="tab-ico">🏷️</span><span class="tab-label">ส่วนลด</span></button>
+    <button class="subtab" data-subtab="salers" title="พนักงาน"><span class="tab-ico">👤</span><span class="tab-label">พนักงาน</span></button>
+    <button class="subtab" data-subtab="paymethods" title="ช่องทางชำระ"><span class="tab-ico">💳</span><span class="tab-label">ช่องทางชำระ</span></button>
+  </div>
+
 <!-- ===== PRODUCTS TAB ===== -->
 <div id="tab-products" class="layout hidden">
   <div class="card">
@@ -79,9 +87,14 @@
       <span>ราคานี้รวม VAT 7% แล้ว<br><small style="color:var(--muted)">ไม่ติ๊ก = ราคายังไม่รวม จะบวก VAT 7% ตอนคิดเงิน</small></span>
     </label>
     <label class="vat-check">
-      <input type="checkbox" id="prodSingle">
+      <input type="checkbox" id="prodSingle" onchange="togglePaxRangeField()">
       <span>ขายทีละ 1 (ไม่ต้องเลือกจำนวน)<br><small style="color:var(--muted)">เหมาะกับแพ็กที่แยกช่วงไว้แล้ว เช่น Luge Photo</small></span>
     </label>
+    <div class="field hidden" id="paxRangeField">
+      <label>จำนวนลูกค้าเริ่มต้น (เติมให้อัตโนมัติตอนชำระเงิน)</label>
+      <input type="number" id="prodPaxFrom" min="0" step="1" inputmode="numeric" placeholder="เช่น 2">
+      <small style="color:var(--muted)">ตอนชำระเงิน ช่อง No.of Pax จะเริ่มที่ค่านี้ (แก้ทับได้)</small>
+    </div>
     <div style="display:flex; gap:8px;">
       <button class="btn block" onclick="saveProduct()">บันทึก</button>
       <button class="btn gray hidden" id="cancelEditBtn" onclick="resetProdForm()">ยกเลิก</button>
@@ -123,6 +136,58 @@
   </div>
 </div>
 
+<!-- ===== SALERS TAB ===== -->
+<div id="tab-salers" class="layout hidden">
+  <div class="card">
+    <h2>รายชื่อพนักงาน</h2>
+    <p style="margin:0 0 12px; font-size:13px; color:var(--muted);">เลือกใช้ตอนชำระเงิน แล้วชื่อจะลงช่อง Sale ในรายงาน Excel</p>
+    <div id="salerList"></div>
+  </div>
+  <div class="card">
+    <h2 id="salerFormTitle">เพิ่มพนักงาน</h2>
+    <input type="hidden" id="editSalerIdx">
+    <div class="field">
+      <label>ชื่อพนักงาน</label>
+      <input type="text" id="salerName" placeholder="เช่น สมชาย" onkeydown="if(event.key==='Enter')saveSaler()">
+    </div>
+    <div style="display:flex; gap:8px;">
+      <button class="btn block" onclick="saveSaler()">บันทึก</button>
+      <button class="btn gray hidden" id="cancelSalerBtn" onclick="resetSalerForm()">ยกเลิก</button>
+    </div>
+  </div>
+</div>
+
+<!-- ===== PAYMENT METHODS TAB ===== -->
+<div id="tab-paymethods" class="layout hidden">
+  <div class="card">
+    <h2>วิธีชำระเงิน</h2>
+    <p style="margin:0 0 12px; font-size:13px; color:var(--muted);">ปุ่มที่จะให้เลือกในหน้าชำระเงิน — ชื่อจะลงช่อง Payment ในรายงาน Excel</p>
+    <div id="payMethodList"></div>
+  </div>
+  <div class="card">
+    <h2 id="pmFormTitle">เพิ่มวิธีชำระเงิน</h2>
+    <input type="hidden" id="editPmId">
+    <div class="field">
+      <label>ชื่อวิธีชำระ</label>
+      <input type="text" id="pmName" placeholder="เช่น TRANSFER, QR, ALIPAY" onkeydown="if(event.key==='Enter')savePayMethod()">
+    </div>
+    <div class="field">
+      <label>ไอคอน (อีโมจิ — ไม่บังคับ)</label>
+      <input type="text" id="pmIcon" placeholder="เช่น 🏦 💳 📱" maxlength="4">
+    </div>
+    <label class="vat-check">
+      <input type="checkbox" id="pmCash">
+      <span>เป็นเงินสด (คิดเงินทอน)<br><small style="color:var(--muted)">ติ๊ก = แสดงช่องรับเงิน/ปุ่มเงินด่วน และคำนวณเงินทอนตอนชำระ</small></span>
+    </label>
+    <div style="display:flex; gap:8px;">
+      <button class="btn block" onclick="savePayMethod()">บันทึก</button>
+      <button class="btn gray hidden" id="cancelPmBtn" onclick="resetPayMethodForm()">ยกเลิก</button>
+    </div>
+  </div>
+</div>
+
+</div><!-- /tab-settings -->
+
 <!-- ===== HISTORY TAB ===== -->
 <div id="tab-history" class="hidden" style="padding:16px;">
   <div class="stat-grid">
@@ -134,7 +199,15 @@
   </div>
   <div class="card">
     <div class="toolbar">
-      <button class="btn green" onclick="exportDailyReport()">📊 Export รายงานรายวัน (Excel)</button>
+      <div class="export-group">
+        <input type="date" id="reportDate" title="เลือกวันที่">
+        <button class="btn green" onclick="exportDailyReport()">📊 Export รายวัน</button>
+      </div>
+      <div class="export-group">
+        <input type="month" id="reportMonth" title="เลือกเดือน">
+        <button class="btn green" onclick="exportMonthlyReport()">📅 Export รายเดือน</button>
+      </div>
+      <div class="spacer"></div>
       <button class="btn red" onclick="clearHistory()">ล้างประวัติทั้งหมด</button>
     </div>
     <div id="historyList"></div>
@@ -154,9 +227,12 @@
       <div class="discount-summary" id="discountSummary"></div>
       <div class="vat-note" id="vatNote"></div>
     </div>
-    <div id="salerWarn" class="saler-warn hidden">⚠️ ยังไม่ได้เลือกพนักงานขาย — เลือกที่มุมขวาบน</div>
-    <button type="button" class="link-btn" id="custToggle" onclick="toggleCustomerField()">+ ใส่ชื่อลูกค้า</button>
-    <div class="field hidden" id="customerField">
+    <div class="field">
+      <label>พนักงานขาย (Sale)</label>
+      <select id="paySalerSel" onchange="onPaySalerChange()"></select>
+    </div>
+    <div id="salerWarn" class="saler-warn hidden">⚠️ ยังไม่ได้เลือกพนักงานขาย — เพิ่มได้ที่แท็บ "พนักงาน"</div>
+    <div class="field" id="customerField">
       <label>ชื่อลูกค้า</label>
       <input type="text" id="customerName" placeholder="เว้นว่าง = ลูกค้าทั่วไป">
     </div>
@@ -174,24 +250,26 @@
       <label>ระบุเวลาอื่น</label>
       <input type="text" id="playTimeOther" placeholder="เช่น 11:30">
     </div>
-    <div class="field">
-      <label>Program (ไรด์)</label>
-      <select id="programSel">
-        <option value="">— ไม่เลือก —</option>
-        <option value="RIDE 1">RIDE 1</option>
-        <option value="RIDE 2">RIDE 2</option>
-        <option value="RIDE 3">RIDE 3</option>
-        <option value="UNLIMITED DOUBLING">UNLIMITED DOUBLING</option>
-      </select>
+    <button type="button" class="link-btn" id="moreToggle" onclick="toggleMoreFields()">รายละเอียดเพิ่มเติม (ไรด์ / หมายเหตุ) ▾</button>
+    <div id="moreFields" class="hidden">
+      <div class="field">
+        <label>Program (ไรด์)</label>
+        <select id="programSel">
+          <option value="">— ไม่เลือก —</option>
+          <option value="RIDE 1">RIDE 1</option>
+          <option value="RIDE 2">RIDE 2</option>
+          <option value="RIDE 3">RIDE 3</option>
+          <option value="UNLIMITED DOUBLING">UNLIMITED DOUBLING</option>
+        </select>
+      </div>
+      <div class="field">
+        <label>หมายเหตุ (Remark) — ไม่บังคับ</label>
+        <input type="text" id="remarkInput" placeholder="พิมพ์หมายเหตุเพิ่มเติม">
+      </div>
     </div>
     <div class="field">
-      <label>หมายเหตุ (Remark) — ไม่บังคับ</label>
-      <input type="text" id="remarkInput" placeholder="พิมพ์หมายเหตุเพิ่มเติม">
-    </div>
-    <div class="pay-methods" id="payMethods">
-      <button data-method="cash" class="active">💵 CASH</button>
-      <button data-method="promptpay">📱 PROMPTPAY</button>
-      <button data-method="card">💳 CREDIT CARD</button>
+      <label>วิธีชำระเงิน (Payment)</label>
+      <select id="payMethodSel" onchange="selectPayMethod(this.value)"></select>
     </div>
     <div id="cashSection">
       <div class="quick-cash" id="quickCash"></div>

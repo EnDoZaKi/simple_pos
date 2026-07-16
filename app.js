@@ -12,6 +12,11 @@ function load() {
   if (!data.sales) data.sales = [];
   if (!data.transferChannels) data.transferChannels = [];
   if (!data.salers) data.salers = [];
+  if (!data.payMethods) data.payMethods = [
+    { id: uid(), name: "CASH", icon: "💵", cash: true },
+    { id: uid(), name: "PROMPTPAY", icon: "📱" },
+    { id: uid(), name: "CREDIT CARD", icon: "💳" },
+  ];
   if (!data.playTimes) data.playTimes = ["10:00", "13:00", "15:00"];
   if (!data.discounts) data.discounts = [
     { id: uid(), name: "ลด 10%", type: "percent", value: 10 },
@@ -42,18 +47,28 @@ function toggleTheme() {
 applyTheme(localStorage.getItem(THEME_KEY) || "light");
 
 // ---------- Tabs ----------
-document.querySelectorAll(".tab").forEach(t => {
-  t.onclick = () => {
-    document.querySelectorAll(".tab").forEach(x => x.classList.remove("active"));
-    t.classList.add("active");
-    ["sale", "products", "discounts", "history"].forEach(name => {
-      document.getElementById("tab-" + name).classList.toggle("hidden", name !== t.dataset.tab);
-    });
-    if (t.dataset.tab === "products") renderProductList();
-    if (t.dataset.tab === "discounts") renderDiscountList();
-    if (t.dataset.tab === "history") renderHistory();
-  };
-});
+// แท็บหลัก: ขายสินค้า / ประวัติ / ตั้งค่า (แท็บตั้งค่ามีแท็บย่อยข้างใน)
+const TOP_TABS = ["sale", "history", "settings"];
+let currentSubTab = "products";
+document.querySelectorAll(".tab").forEach(t => { t.onclick = () => showTab(t.dataset.tab); });
+function showTab(name) {
+  document.querySelectorAll(".tab").forEach(x => x.classList.toggle("active", x.dataset.tab === name));
+  TOP_TABS.forEach(n => document.getElementById("tab-" + n).classList.toggle("hidden", n !== name));
+  if (name === "history") renderHistory();
+  if (name === "settings") showSubTab(currentSubTab);
+}
+// แท็บย่อยในหน้าตั้งค่า
+document.querySelectorAll(".subtab").forEach(t => { t.onclick = () => showSubTab(t.dataset.subtab); });
+function showSubTab(name) {
+  currentSubTab = name;
+  document.querySelectorAll(".subtab").forEach(x => x.classList.toggle("active", x.dataset.subtab === name));
+  ["products", "discounts", "salers", "paymethods"].forEach(n =>
+    document.getElementById("tab-" + n).classList.toggle("hidden", n !== name));
+  if (name === "products") renderProductList();
+  if (name === "discounts") renderDiscountList();
+  if (name === "salers") renderSalerList();
+  if (name === "paymethods") renderPayMethodList();
+}
 
 // ---------- Sale ----------
 function renderProductGrid() {
@@ -72,7 +87,7 @@ function renderProductGrid() {
 function addToCart(id) {
   const p = data.products.find(x => x.id === id);
   if (!p) return;
-  const base = { id: uid(), productId: p.id, name: p.name, price: Number(p.price) || 0, qty: 1, vat: !!p.vat, reportCol: p.reportCol || "", single: !!p.single, disc: null, discId: null };
+  const base = { id: uid(), productId: p.id, name: p.name, price: Number(p.price) || 0, qty: 1, vat: !!p.vat, reportCol: p.reportCol || "", single: !!p.single, paxFrom: p.paxFrom || null, disc: null, discId: null };
   if (p.single) {
     cart.push(base); // ขายทีละ 1 — เพิ่มบรรทัดใหม่เสมอ ไม่มีปุ่มจำนวน
   } else {
@@ -138,7 +153,9 @@ function cartTotal() { return sumCharge(cart); }
 // ---------- Checkout / Payment ----------
 const DEFAULT_CUSTOMER = "ลูกค้าทั่วไป";
 const SOURCE_DEFAULT = "Walk In - HL"; // Source ค่าตายตัว (แก้ที่นี่ที่เดียว)
-let payMethod = "cash";
+let payMethodId = null; // id ของวิธีชำระที่เลือกอยู่ในป๊อปอัป
+function selectedMethod() { return data.payMethods.find(m => m.id === payMethodId) || null; }
+function isCashMethod() { const m = selectedMethod(); return !!(m && m.cash); }
 
 function checkout() {
   if (cart.length === 0) { toast("ตะกร้าว่างเปล่า"); return; }
@@ -204,25 +221,30 @@ function rawPayable() { return cartTotal(); }
 function roundUpBaht(x) { return Math.ceil(Math.round(x * 100) / 100 - 1e-9); }
 function payableAmount() { return roundUpBaht(rawPayable()); }
 
+// จำนวนลูกค้าเริ่มต้นในหน้าชำระเงิน = ค่า "เริ่มต้น" มากสุดของสินค้าขายทีละ 1 ในตะกร้า (ไม่มี = 1)
+function defaultPax() {
+  const froms = cart.filter(c => c.single && c.paxFrom).map(c => c.paxFrom);
+  return froms.length ? Math.max(...froms) : 1;
+}
 function openPayModal() {
-  payMethod = "cash";
   document.getElementById("payTotalLabel").textContent = "ยอดที่ต้องชำระ";
   document.getElementById("payTotal").textContent = "฿" + payableAmount().toFixed(2);
-  document.querySelectorAll("#payMethods button").forEach(b =>
-    b.classList.toggle("active", b.dataset.method === "cash"));
-  document.getElementById("cashSection").classList.remove("hidden");
+  renderPayMethods();
+  const def = data.payMethods.find(m => m.cash) || data.payMethods[0];
+  selectPayMethod(def ? def.id : null);
   document.getElementById("cashReceived").value = "";
   document.getElementById("customerName").value = "";
-  document.getElementById("customerField").classList.add("hidden");
-  document.getElementById("custToggle").classList.remove("hidden");
   renderPlayTimes();
   document.getElementById("playTimeSel").value = nearestPlayTime();
   document.getElementById("playTimeOther").value = "";
   document.getElementById("playTimeOtherField").classList.add("hidden");
   document.getElementById("programSel").value = "RIDE 1";
   document.getElementById("remarkInput").value = "";
-  document.getElementById("salerWarn").classList.toggle("hidden", !!data.currentSaler);
-  document.getElementById("noOfPax").value = 1; // เริ่มที่ 1 (แก้ทับได้)
+  document.getElementById("moreFields").classList.add("hidden"); // เริ่มแบบพับไว้
+  document.getElementById("moreToggle").textContent = "รายละเอียดเพิ่มเติม (ไรด์ / หมายเหตุ) ▾";
+  renderPaySalerSelect();
+  document.getElementById("salerWarn").classList.toggle("hidden", !!document.getElementById("paySalerSel").value);
+  document.getElementById("noOfPax").value = defaultPax(); // เริ่มจากช่วงของสินค้าขายทีละ 1 (แก้ทับได้)
   refreshPayUI();
   document.getElementById("payModal").classList.remove("hidden");
   setTimeout(() => document.getElementById("cashReceived").focus(), 50);
@@ -248,52 +270,22 @@ function updatePayDisplay() {
     ? `VAT 7% ในยอดนี้ ฿${vat.toFixed(2)}${added > 0 ? ` (บวกเพิ่มจากราคา ฿${added.toFixed(2)})` : ""}`
     : "";
 }
-// พนักงานขายที่กำลังทำงาน (เลือกครั้งเดียวบนแถบหัว → ทุกบิลติดชื่อนี้อัตโนมัติ)
-function renderSalerSelect() {
-  const sel = document.getElementById("salerSelect");
-  const cur = data.currentSaler || "";
+// พนักงานขาย: เลือกในป๊อปอัปชำระเงิน (แต่ละบิลเลือกได้เอง) → ลงช่อง Sale ใน Excel
+function renderPaySalerSelect() {
+  const sel = document.getElementById("paySalerSel");
+  if (!sel) return;
   sel.innerHTML =
-    `<option value="">👤 เลือกพนักงาน</option>` +
-    data.salers.map(s => `<option value="${escapeHtml(s)}">${escapeHtml(s)}</option>`).join("") +
-    `<option value="__add__">➕ เพิ่มพนักงาน…</option>` +
-    (data.salers.length ? `<option value="__del__">🗑 ลบพนักงาน…</option>` : "");
-  sel.value = cur;
+    `<option value="">— เลือกพนักงาน —</option>` +
+    data.salers.map(s => `<option value="${escapeHtml(s)}">${escapeHtml(s)}</option>`).join("");
+  // ค่าเริ่มต้น = คนล่าสุดที่ใช้ (ถ้ายังมีอยู่ในรายชื่อ)
+  sel.value = data.salers.includes(data.currentSaler) ? data.currentSaler : "";
 }
-function onHeaderSalerChange() {
-  const sel = document.getElementById("salerSelect");
-  if (sel.value === "__add__") {
-    const name = (prompt("ชื่อพนักงานขาย:") || "").trim();
-    if (name && !data.salers.includes(name)) data.salers.push(name);
-    data.currentSaler = name || (data.currentSaler || "");
-    save();
-    renderSalerSelect();
-    return;
-  }
-  if (sel.value === "__del__") {
-    if (data.salers.length) {
-      const list = data.salers.map((s, i) => `${i + 1}. ${s}`).join("\n");
-      const ans = prompt("พิมพ์เลขพนักงานที่จะลบ:\n" + list);
-      const idx = parseInt(ans, 10) - 1;
-      if (!isNaN(idx) && data.salers[idx]) {
-        const removed = data.salers.splice(idx, 1)[0];
-        if (data.currentSaler === removed) data.currentSaler = "";
-        save();
-        toast("ลบ " + removed + " แล้ว");
-      }
-    }
-    renderSalerSelect();
-    return;
-  }
-  data.currentSaler = sel.value;
-  save();
+function onPaySalerChange() {
+  const val = document.getElementById("paySalerSel").value;
+  document.getElementById("salerWarn").classList.toggle("hidden", !!val);
 }
 function closePayModal() {
   document.getElementById("payModal").classList.add("hidden");
-}
-function toggleCustomerField() {
-  document.getElementById("customerField").classList.remove("hidden");
-  document.getElementById("custToggle").classList.add("hidden");
-  document.getElementById("customerName").focus();
 }
 // เมนู ⋯ บนหัว
 function toggleMenu(e) {
@@ -306,15 +298,26 @@ document.addEventListener("keydown", e => {
   if (e.key === "Escape" && !document.getElementById("payModal").classList.contains("hidden")) closePayModal();
 });
 
-document.querySelectorAll("#payMethods button").forEach(b => {
-  b.onclick = () => {
-    payMethod = b.dataset.method;
-    document.querySelectorAll("#payMethods button").forEach(x =>
-      x.classList.toggle("active", x === b));
-    document.getElementById("cashSection").classList.toggle("hidden", payMethod !== "cash");
-    updateChange();
-  };
-});
+// พับ/กาง ช่องรายละเอียดเพิ่มเติม (ไรด์ / หมายเหตุ) ในป๊อปอัปชำระเงิน
+function toggleMoreFields() {
+  const collapsed = document.getElementById("moreFields").classList.toggle("hidden");
+  document.getElementById("moreToggle").textContent =
+    "รายละเอียดเพิ่มเติม (ไรด์ / หมายเหตุ) " + (collapsed ? "▾" : "▴");
+}
+// เติมตัวเลือกวิธีชำระเงินในดรอปดาวน์จาก data.payMethods
+function renderPayMethods() {
+  const sel = document.getElementById("payMethodSel");
+  sel.innerHTML = data.payMethods.map(m =>
+    `<option value="${m.id}">${m.icon ? escapeHtml(m.icon) + " " : ""}${escapeHtml(m.name)}</option>`
+  ).join("");
+}
+function selectPayMethod(id) {
+  payMethodId = id;
+  const sel = document.getElementById("payMethodSel");
+  if (sel && sel.value !== id) sel.value = id;
+  document.getElementById("cashSection").classList.toggle("hidden", !isCashMethod());
+  updateChange();
+}
 
 function buildQuickCash(total) {
   const box = document.getElementById("quickCash");
@@ -339,21 +342,25 @@ function updateChange() {
   row.classList.toggle("short", change < 0);
   row.classList.toggle("ok", change >= 0 && received > 0);
   document.getElementById("confirmPayBtn").disabled =
-    total <= 0 || (payMethod === "cash" && received < total);
+    total <= 0 || (isCashMethod() && received < total);
 }
 
 function confirmPayment() {
   const total = payableAmount();
   if (total <= 0) { toast("กรุณาระบุยอดเงิน"); return; }
   const received = parseFloat(document.getElementById("cashReceived").value) || 0;
-  if (payMethod === "cash" && received < total) { toast("รับเงินไม่พอ"); return; }
-  const methodLabel = { cash: "CASH", promptpay: "PROMPTPAY", card: "CREDIT CARD" }[payMethod];
+  const method = selectedMethod();
+  if (!method) { toast("เลือกวิธีชำระเงิน"); return; }
+  const isCash = !!method.cash;
+  if (isCash && received < total) { toast("รับเงินไม่พอ"); return; }
+  const methodLabel = method.name;
   const customer = document.getElementById("customerName").value.trim() || DEFAULT_CUSTOMER;
   const items = currentPayItems();
   const subtotal = sumTag(items);
   const discount = sumDiscount(items);
   const noOfPax = parseInt(document.getElementById("noOfPax").value, 10) || "";
-  const saler = data.currentSaler || "";
+  const saler = document.getElementById("paySalerSel").value || "";
+  data.currentSaler = saler; // จำคนล่าสุดไว้เป็นค่าเริ่มต้นบิลถัดไป
   const ptSel = document.getElementById("playTimeSel").value;
   const playTime = ptSel === "__other__" ? document.getElementById("playTimeOther").value.trim() : ptSel;
   if (playTime && !data.playTimes.includes(playTime)) data.playTimes.push(playTime);
@@ -375,10 +382,12 @@ function confirmPayment() {
     discount: discount,
     vat: billVat(items),
     total: total,
-    payMethod: payMethod,
+    payMethod: method.id,
     payMethodLabel: methodLabel,
-    received: payMethod === "cash" ? received : total,
-    change: payMethod === "cash" ? received - total : 0,
+    payMethodIcon: method.icon || "",
+    payCash: isCash,
+    received: isCash ? received : total,
+    change: isCash ? received - total : 0,
   };
   data.sales.push(sale);
   save();
@@ -397,11 +406,16 @@ function renderProductList() {
   }
   box.innerHTML = data.products.map(p => `
     <div class="prod-manage-row">
-      <div class="name">${escapeHtml(p.name)}${vatBadge(p.vat)}</div>
+      <div class="name">${escapeHtml(p.name)}${vatBadge(p.vat)}${paxBadge(p)}</div>
       <div style="width:120px;text-align:right;font-weight:600;color:var(--primary)">${prodPriceLabel(p)}</div>
       <button class="btn gray" onclick="editProduct('${p.id}')">แก้ไข</button>
       <button class="btn red" onclick="deleteProduct('${p.id}')">ลบ</button>
     </div>`).join("");
+}
+// ป้ายจำนวนลูกค้าเริ่มต้น สำหรับสินค้าขายทีละ 1 (โชว์ในรายการสินค้า)
+function paxBadge(p) {
+  if (!p.single || !p.paxFrom) return "";
+  return ` <span class="vat-badge" title="เริ่มจำนวนลูกค้าที่ค่านี้ตอนชำระเงิน">👥 ${p.paxFrom} คน</span>`;
 }
 // ป้ายราคาในลิสต์/ปุ่มสินค้า
 function prodPriceLabel(p) { return "฿" + (Number(p.price) || 0).toFixed(2); }
@@ -414,20 +428,27 @@ function renderReportColSelect() {
   sel.innerHTML = `<option value="">— ไม่ลงรายงาน —</option>` +
     PKG_COLS.map(c => `<option value="${escapeHtml(c)}">${escapeHtml(pkgLabel(c))}</option>`).join("");
 }
+// แสดง/ซ่อนช่องช่วงจำนวนลูกค้า ตามการติ๊ก "ขายทีละ 1"
+function togglePaxRangeField() {
+  const on = document.getElementById("prodSingle").checked;
+  document.getElementById("paxRangeField").classList.toggle("hidden", !on);
+}
 function saveProduct() {
   const name = document.getElementById("prodName").value.trim();
   const price = Math.round(parseFloat(document.getElementById("prodPrice").value));
   const vat = document.getElementById("prodVat").checked;
   const reportCol = document.getElementById("prodReportCol").value;
   const single = document.getElementById("prodSingle").checked;
+  // จำนวนลูกค้าเริ่มต้น (เฉพาะสินค้าขายทีละ 1) — ว่าง = ไม่กำหนด
+  const paxFrom = single ? (parseInt(document.getElementById("prodPaxFrom").value, 10) || null) : null;
   const editId = document.getElementById("editProdId").value;
   if (!name) { toast("กรุณากรอกชื่อสินค้า"); return; }
   if (isNaN(price) || price < 0) { toast("กรุณากรอกราคาให้ถูกต้อง"); return; }
   if (editId) {
     const p = data.products.find(x => x.id === editId);
-    if (p) { p.name = name; p.price = price; p.vat = vat; p.reportCol = reportCol; p.single = single; }
+    if (p) { p.name = name; p.price = price; p.vat = vat; p.reportCol = reportCol; p.single = single; p.paxFrom = paxFrom; }
   } else {
-    data.products.push({ id: uid(), name, price, vat, reportCol, single });
+    data.products.push({ id: uid(), name, price, vat, reportCol, single, paxFrom });
   }
   save();
   resetProdForm();
@@ -444,6 +465,8 @@ function editProduct(id) {
   document.getElementById("prodSingle").checked = !!p.single;
   document.getElementById("prodPrice").value = p.price != null ? p.price : "";
   document.getElementById("prodReportCol").value = p.reportCol || "";
+  document.getElementById("prodPaxFrom").value = p.paxFrom != null ? p.paxFrom : "";
+  togglePaxRangeField();
   document.getElementById("prodFormTitle").textContent = "แก้ไขสินค้า";
   document.getElementById("cancelEditBtn").classList.remove("hidden");
 }
@@ -454,6 +477,8 @@ function resetProdForm() {
   document.getElementById("prodReportCol").value = "";
   document.getElementById("prodVat").checked = false;
   document.getElementById("prodSingle").checked = false;
+  document.getElementById("prodPaxFrom").value = "";
+  togglePaxRangeField();
   document.getElementById("prodFormTitle").textContent = "เพิ่มสินค้า";
   document.getElementById("cancelEditBtn").classList.add("hidden");
 }
@@ -470,10 +495,10 @@ function packagePresetDefs() {
   const LUGE = PKG_COLS[1]; // คอลัมน์ "Luge Photo"
   return [
     { name: pkgLabel(PKG_COLS[0]), reportCol: PKG_COLS[0] },
-    { name: "Luge Photo (1 คน)", reportCol: LUGE, single: true },
-    { name: "Luge Photo (2-4 คน)", reportCol: LUGE, single: true },
-    { name: "Luge Photo (5-7 คน)", reportCol: LUGE, single: true },
-    { name: "Luge Photo (8-10 คน)", reportCol: LUGE, single: true },
+    { name: "Luge Photo (1 คน)", reportCol: LUGE, single: true, paxFrom: 1 },
+    { name: "Luge Photo (2-4 คน)", reportCol: LUGE, single: true, paxFrom: 2 },
+    { name: "Luge Photo (5-7 คน)", reportCol: LUGE, single: true, paxFrom: 5 },
+    { name: "Luge Photo (8-10 คน)", reportCol: LUGE, single: true, paxFrom: 8 },
     { name: pkgLabel(PKG_COLS[2]), reportCol: PKG_COLS[2] },
     { name: pkgLabel(PKG_COLS[3]), reportCol: PKG_COLS[3] },
     { name: pkgLabel(PKG_COLS[4]), reportCol: PKG_COLS[4] },
@@ -482,7 +507,7 @@ function packagePresetDefs() {
   ];
 }
 function makePresetProduct(d) {
-  return { id: uid(), name: d.name, price: 0, vat: true, reportCol: d.reportCol, single: !!d.single };
+  return { id: uid(), name: d.name, price: 0, vat: true, reportCol: d.reportCol, single: !!d.single, paxFrom: d.paxFrom || null };
 }
 
 // ---------- Discount presets (ตัวเลือกส่วนลด) ----------
@@ -549,8 +574,133 @@ function deleteDiscount(id) {
   renderCart();
 }
 
+// ---------- Salers management (พนักงาน) ----------
+function renderSalerList() {
+  const box = document.getElementById("salerList");
+  if (!data.salers.length) {
+    box.innerHTML = '<p class="empty">ยังไม่มีพนักงาน</p>';
+    return;
+  }
+  box.innerHTML = data.salers.map((s, i) => `
+    <div class="prod-manage-row">
+      <div class="name">${escapeHtml(s)}</div>
+      <button class="btn gray" onclick="editSaler(${i})">แก้ไข</button>
+      <button class="btn red" onclick="deleteSaler(${i})">ลบ</button>
+    </div>`).join("");
+}
+function saveSaler() {
+  const name = document.getElementById("salerName").value.trim();
+  const editIdx = document.getElementById("editSalerIdx").value;
+  if (!name) { toast("กรุณากรอกชื่อพนักงาน"); return; }
+  if (editIdx !== "") {
+    const idx = parseInt(editIdx, 10);
+    const old = data.salers[idx];
+    if (data.salers.some((s, i) => s === name && i !== idx)) { toast("มีชื่อนี้อยู่แล้ว"); return; }
+    data.salers[idx] = name;
+    if (data.currentSaler === old) data.currentSaler = name;
+  } else {
+    if (data.salers.includes(name)) { toast("มีชื่อนี้อยู่แล้ว"); return; }
+    data.salers.push(name);
+  }
+  save();
+  resetSalerForm();
+  renderSalerList();
+  toast("บันทึกพนักงานเรียบร้อย");
+}
+function editSaler(idx) {
+  const s = data.salers[idx];
+  if (s == null) return;
+  document.getElementById("editSalerIdx").value = idx;
+  document.getElementById("salerName").value = s;
+  document.getElementById("salerFormTitle").textContent = "แก้ไขพนักงาน";
+  document.getElementById("cancelSalerBtn").classList.remove("hidden");
+}
+function resetSalerForm() {
+  document.getElementById("editSalerIdx").value = "";
+  document.getElementById("salerName").value = "";
+  document.getElementById("salerFormTitle").textContent = "เพิ่มพนักงาน";
+  document.getElementById("cancelSalerBtn").classList.add("hidden");
+}
+function deleteSaler(idx) {
+  const s = data.salers[idx];
+  if (s == null) return;
+  if (!confirm("ลบพนักงาน " + s + "?")) return;
+  data.salers.splice(idx, 1);
+  if (data.currentSaler === s) data.currentSaler = "";
+  save();
+  resetSalerForm();
+  renderSalerList();
+}
+
+// ---------- Payment methods management (ช่องทางชำระเงิน) ----------
+function renderPayMethodList() {
+  const box = document.getElementById("payMethodList");
+  if (!data.payMethods.length) {
+    box.innerHTML = '<p class="empty">ยังไม่มีวิธีชำระเงิน</p>';
+    return;
+  }
+  box.innerHTML = data.payMethods.map(m => `
+    <div class="prod-manage-row">
+      <div class="name">${m.icon ? escapeHtml(m.icon) + " " : ""}${escapeHtml(m.name)}${m.cash ? ' <span class="vat-badge">เงินสด</span>' : ""}</div>
+      <button class="btn gray" onclick="editPayMethod('${m.id}')">แก้ไข</button>
+      <button class="btn red" onclick="deletePayMethod('${m.id}')">ลบ</button>
+    </div>`).join("");
+}
+function savePayMethod() {
+  const name = document.getElementById("pmName").value.trim();
+  const icon = document.getElementById("pmIcon").value.trim();
+  const cash = document.getElementById("pmCash").checked;
+  const editId = document.getElementById("editPmId").value;
+  if (!name) { toast("กรุณากรอกชื่อวิธีชำระเงิน"); return; }
+  if (data.payMethods.some(m => m.name === name && m.id !== editId)) { toast("มีชื่อนี้อยู่แล้ว"); return; }
+  if (editId) {
+    const m = data.payMethods.find(x => x.id === editId);
+    if (m) { m.name = name; m.icon = icon; m.cash = cash; }
+  } else {
+    data.payMethods.push({ id: uid(), name, icon, cash });
+  }
+  save();
+  resetPayMethodForm();
+  renderPayMethodList();
+  toast("บันทึกวิธีชำระเงินแล้ว");
+}
+function editPayMethod(id) {
+  const m = data.payMethods.find(x => x.id === id);
+  if (!m) return;
+  document.getElementById("editPmId").value = m.id;
+  document.getElementById("pmName").value = m.name;
+  document.getElementById("pmIcon").value = m.icon || "";
+  document.getElementById("pmCash").checked = !!m.cash;
+  document.getElementById("pmFormTitle").textContent = "แก้ไขวิธีชำระเงิน";
+  document.getElementById("cancelPmBtn").classList.remove("hidden");
+}
+function resetPayMethodForm() {
+  document.getElementById("editPmId").value = "";
+  document.getElementById("pmName").value = "";
+  document.getElementById("pmIcon").value = "";
+  document.getElementById("pmCash").checked = false;
+  document.getElementById("pmFormTitle").textContent = "เพิ่มวิธีชำระเงิน";
+  document.getElementById("cancelPmBtn").classList.add("hidden");
+}
+function deletePayMethod(id) {
+  const m = data.payMethods.find(x => x.id === id);
+  if (!m) return;
+  if (data.payMethods.length <= 1) { toast("ต้องมีวิธีชำระเงินอย่างน้อย 1 แบบ"); return; }
+  if (!confirm("ลบวิธีชำระเงิน " + m.name + "?")) return;
+  data.payMethods = data.payMethods.filter(x => x.id !== id);
+  save();
+  resetPayMethodForm();
+  renderPayMethodList();
+}
+
 // ---------- History & stats ----------
 function renderHistory() {
+  // ตั้งค่าเริ่มต้นตัวเลือกวันที่/เดือน = วันนี้/เดือนนี้ (ไม่ทับค่าที่ผู้ใช้เลือกไว้)
+  const dateEl = document.getElementById("reportDate");
+  const monthEl = document.getElementById("reportMonth");
+  if (dateEl && !dateEl.value) dateEl.value = saleDateKey(new Date().toISOString());
+  if (monthEl && !monthEl.value) monthEl.value = saleMonthKey(new Date().toISOString());
+
   const bills = data.sales.length;
   const revenue = data.sales.reduce((s, x) => s + x.total, 0);
   const itemsSold = data.sales.reduce((s, x) => s + x.items.reduce((a, i) => a + i.qty, 0), 0);
@@ -589,13 +739,13 @@ function renderHistory() {
       </div>
       <div style="margin-top:8px;font-size:14px;color:var(--muted)">
         วิธีชำระ: ${escapeHtml(s.payMethodLabel || "-")}
-        ${(s.payMethod === "cash" && s.received != null) ? ` · รับเงิน ฿${s.received.toFixed(2)} · เงินทอน ฿${(s.change||0).toFixed(2)}` : ""}
+        ${((s.payCash || s.payMethod === "cash") && s.received != null) ? ` · รับเงิน ฿${s.received.toFixed(2)} · เงินทอน ฿${(s.change||0).toFixed(2)}` : ""}
       </div>
     </details>`).join("");
 }
 function payBadge(s) {
-  const icon = { cash: "💵", promptpay: "📱", card: "💳" }[s.payMethod] || "";
-  return `${icon} ${escapeHtml(s.payMethodLabel || "-")}`;
+  const icon = s.payMethodIcon || { cash: "💵", promptpay: "📱", card: "💳" }[s.payMethod] || "";
+  return `${icon ? icon + " " : ""}${escapeHtml(s.payMethodLabel || "-")}`;
 }
 function deleteSale(id) {
   const s = data.sales.find(x => x.id === id);
@@ -625,13 +775,40 @@ const RIDE_NORM = RIDE_COLS.map(drNorm);
 const PKG_NORM = PKG_COLS.map(drNorm);
 function drRound2(x) { return Math.round(x * 100) / 100; }
 
-function exportDailyReport() {
-  if (data.sales.length === 0) { toast("ไม่มีข้อมูลให้ export"); return; }
-  const dateStr = fmtDate(new Date().toISOString()).split(" ")[0];
-  const xml = buildDailyReportXML(data.sales, dateStr);
+// คีย์วันที่/เดือนตามเวลาท้องถิ่นของบิล (ตรงกับค่า input type=date / month)
+function saleDateKey(iso) {
+  const d = new Date(iso), p = n => String(n).padStart(2, "0");
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`;
+}
+function saleMonthKey(iso) {
+  const d = new Date(iso), p = n => String(n).padStart(2, "0");
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}`;
+}
+function saveReportBlob(xml, filename) {
   const blob = new Blob(["﻿", xml], { type: "application/vnd.ms-excel;charset=utf-8" });
-  downloadBlob(blob, REPORT_FILE + "_" + fileStamp() + ".xls");
-  toast("Export รายงานรายวันแล้ว");
+  downloadBlob(blob, filename);
+}
+
+function exportDailyReport() {
+  const dateVal = document.getElementById("reportDate").value; // YYYY-MM-DD
+  if (!dateVal) { toast("เลือกวันที่ก่อน"); return; }
+  const sales = data.sales.filter(s => saleDateKey(s.datetime) === dateVal);
+  if (sales.length === 0) { toast("ไม่มีข้อมูลของวันที่เลือก"); return; }
+  const [y, m, dd] = dateVal.split("-");
+  const dateStr = `${dd}/${m}/${y}`;
+  saveReportBlob(buildDailyReportXML(sales, dateStr), REPORT_FILE + "_" + dateVal.replace(/-/g, "") + ".xls");
+  toast("Export รายงานวันที่ " + dateStr + " แล้ว");
+}
+
+function exportMonthlyReport() {
+  const monthVal = document.getElementById("reportMonth").value; // YYYY-MM
+  if (!monthVal) { toast("เลือกเดือนก่อน"); return; }
+  const sales = data.sales.filter(s => saleMonthKey(s.datetime) === monthVal);
+  if (sales.length === 0) { toast("ไม่มีข้อมูลของเดือนที่เลือก"); return; }
+  const [y, m] = monthVal.split("-");
+  const dateStr = `เดือน ${m}/${y}`;
+  saveReportBlob(buildDailyReportXML(sales, dateStr), REPORT_FILE + "_" + monthVal.replace(/-/g, "") + ".xls");
+  toast("Export รายงานเดือน " + m + "/" + y + " แล้ว");
 }
 
 function buildDailyReportXML(sales, dateStr) {
@@ -803,7 +980,7 @@ function toast(msg) {
   clearTimeout(toastTimer);
   toastTimer = setTimeout(() => el.classList.remove("show"), 2200);
 }
-function renderAll() { renderSalerSelect(); renderReportColSelect(); renderProductGrid(); renderCart(); renderProductList(); renderDiscountList(); renderHistory(); }
+function renderAll() { renderReportColSelect(); renderProductGrid(); renderCart(); renderProductList(); renderDiscountList(); renderSalerList(); renderPayMethodList(); renderHistory(); }
 
 // ---------- Init ----------
 load();

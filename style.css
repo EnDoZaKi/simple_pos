@@ -61,6 +61,17 @@ header .spacer { flex: 1; }
   border-radius: 8px;
 }
 .tab.active { background: var(--primary); color: #fff; }
+.tab .tab-label, .subtab .tab-label { margin-left: 6px; }
+/* แท็บย่อยในหน้าตั้งค่า — หน้าตาเหมือนแท็บหลักด้านบน */
+.subtabs {
+  display: flex; gap: 4px; flex-wrap: wrap;
+  padding: 12px 16px; margin-bottom: 4px; border-bottom: 1px solid var(--line);
+}
+.subtab {
+  padding: 8px 16px; border: none; background: transparent;
+  color: var(--muted); font-size: 14px; font-weight: 600; cursor: pointer; border-radius: 8px;
+}
+.subtab.active { background: var(--primary); color: #fff; }
 .layout { display: grid; grid-template-columns: 1fr 380px; gap: 16px; padding: 16px; align-items: start; }
 @media (max-width: 900px) { .layout { grid-template-columns: 1fr; } }
 .card { background: var(--card); border: 1px solid var(--line); border-radius: var(--radius); padding: 16px; }
@@ -113,7 +124,12 @@ table { width: 100%; border-collapse: collapse; font-size: 14px; }
 th, td { text-align: left; padding: 9px 10px; border-bottom: 1px solid var(--line); }
 th { color: var(--muted); font-weight: 600; font-size: 13px; }
 td.num, th.num { text-align: right; }
-.toolbar { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 12px; }
+.toolbar { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin-bottom: 12px; }
+.export-group { display: flex; gap: 6px; align-items: center; }
+.export-group input {
+  padding: 9px 10px; border: 1px solid var(--line); border-radius: 8px;
+  font-size: 14px; background: var(--card); color: var(--text);
+}
 .empty { color: var(--muted); text-align: center; padding: 30px 0; }
 .toast {
   position: fixed; bottom: 20px; left: 50%; transform: translateX(-50%);
@@ -141,6 +157,7 @@ details.receipt summary > span:first-child { flex: 1; }
 .modal {
   position: relative;
   background: var(--card); border-radius: 16px; padding: 22px; width: 100%; max-width: 420px;
+  max-height: 92vh; overflow-y: auto;
   box-shadow: 0 20px 50px rgba(0,0,0,.3);
 }
 .modal h2 { margin: 0 0 16px; }
@@ -153,17 +170,9 @@ details.receipt summary > span:first-child { flex: 1; }
 .pay-total { text-align: center; margin-bottom: 16px; }
 .pay-total .label { font-size: 14px; color: var(--muted); }
 .pay-total .amount { font-size: 34px; font-weight: 800; color: var(--primary); }
-.pay-amount-input {
-  width: 100%; text-align: center; font-size: 30px; font-weight: 800; color: var(--primary);
-  border: 2px solid var(--line); border-radius: 10px; padding: 8px; background: var(--card);
-}
 .theme-toggle {
   background: var(--btn-gray-bg); color: var(--text); border: none; border-radius: 8px;
   padding: 8px 12px; cursor: pointer; font-size: 16px; line-height: 1;
-}
-.saler-select {
-  background: var(--btn-gray-bg); color: var(--text); border: 1px solid var(--line);
-  border-radius: 8px; padding: 8px 10px; cursor: pointer; font-size: 14px; font-weight: 600; max-width: 180px;
 }
 .menu-wrap { position: relative; }
 .menu {
@@ -182,17 +191,6 @@ details.receipt summary > span:first-child { flex: 1; }
 }
 .discount-box { margin-bottom: 16px; }
 .discount-box > label { display: block; font-size: 13px; color: var(--muted); margin-bottom: 4px; }
-.discount-row { display: flex; gap: 8px; }
-.discount-type { display: flex; gap: 4px; }
-.discount-type button {
-  width: 44px; border: 2px solid var(--line); background: var(--card); color: var(--text);
-  border-radius: 8px; cursor: pointer; font-weight: 700; font-size: 15px;
-}
-.discount-type button.active { border-color: var(--primary); background: var(--active); color: var(--primary-dark); }
-.discount-row input {
-  flex: 1; padding: 9px 12px; border: 1px solid var(--line); border-radius: 8px;
-  background: var(--card); color: var(--text); font-size: 15px; text-align: right;
-}
 .discount-summary { margin-top: 8px; font-size: 13px; color: var(--muted); min-height: 1em; }
 .vat-note { margin-top: 4px; font-size: 13px; color: var(--muted); }
 .saler-warn {
@@ -204,16 +202,6 @@ details.receipt summary > span:first-child { flex: 1; }
   margin-top: 4px; font-size: 12px; padding: 3px 6px; border: 1px solid var(--line);
   border-radius: 6px; background: var(--card); color: var(--text); max-width: 100%;
 }
-.pax-input {
-  width: 48px; text-align: center; padding: 4px; border: 1px solid var(--line);
-  border-radius: 6px; background: var(--card); color: var(--text); font-size: 14px;
-}
-.tier-btns { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 5px; }
-.tier-btns button {
-  padding: 4px 8px; font-size: 12px; font-weight: 600; border: 1px solid var(--line);
-  background: var(--soft); color: var(--text); border-radius: 6px; cursor: pointer;
-}
-.tier-btns button.active { border-color: var(--primary); background: var(--active); color: var(--primary-dark); }
 .vat-check { display: flex; align-items: center; gap: 8px; margin-bottom: 10px; cursor: pointer; font-size: 14px; }
 .vat-check input { width: 18px; height: 18px; cursor: pointer; }
 .vat-badge {
@@ -241,16 +229,43 @@ details.receipt summary > span:first-child { flex: 1; }
 }
 .change-row.short { color: var(--red); }
 .change-row.ok { color: var(--green); }
-/* split bill */
-.split-head { display: flex; align-items: center; padding-bottom: 4px; }
-.split-head .name { flex: 1; }
-.split-head span { width: 52px; text-align: center; font-size: 12px; color: var(--muted); }
-.split-row { display: flex; align-items: center; gap: 10px; padding: 8px 0; border-bottom: 1px solid var(--line); }
-.split-row .name { flex: 1; font-size: 14px; }
-.split-inputs { display: flex; gap: 6px; }
-.split-inputs input {
-  width: 52px; text-align: center; padding: 6px; border: 1px solid var(--line);
-  border-radius: 6px; background: var(--card); color: var(--text);
+
+/* ---------- Responsive (แท็บเล็ต/มือถือ) ---------- */
+/* หัวข้อ: แท็บเยอะ ให้เลื่อนแนวนอนแทนการล้นจอ */
+@media (max-width: 760px) {
+  header { flex-wrap: wrap; gap: 10px 12px; padding: 10px 14px; }
+  header h1 { order: 1; font-size: 16px; }
+  header .spacer { order: 2; }
+  #themeToggle { order: 3; }
+  .menu-wrap { order: 4; }
+  .tabs {
+    order: 5; width: 100%; overflow-x: auto; padding-bottom: 2px;
+    scrollbar-width: none; -webkit-overflow-scrolling: touch;
+  }
+  .tabs::-webkit-scrollbar { display: none; }
+  .tab { white-space: nowrap; padding: 8px 12px; }
 }
-.split-summary { margin-top: 12px; padding: 12px; background: var(--soft); border-radius: 10px; font-size: 15px; }
-.split-summary .warn { color: var(--red); font-size: 13px; margin-top: 8px; }
+/* จอเล็กมาก: แท็บหลัก + แท็บย่อยเหลือไอคอนล้วน (กันแท็บล้น/ตัด) */
+@media (max-width: 420px) {
+  .tabs, .subtabs { justify-content: center; }
+  .tab, .subtab { padding: 8px 16px; font-size: 18px; }
+  .tab .tab-label, .subtab .tab-label { display: none; }
+}
+/* มือถือ: ลดระยะ/ขนาด และจัดของให้พอดีจอแคบ */
+@media (max-width: 480px) {
+  .layout { padding: 12px; gap: 12px; }
+  .card { padding: 14px; }
+  .card h2 { font-size: 15px; }
+  .products-grid { grid-template-columns: repeat(auto-fill, minmax(108px, 1fr)); gap: 8px; }
+  .product-btn { padding: 12px 8px; }
+  .total-row { font-size: 20px; }
+  .stat { padding: 12px; }
+  .stat .value { font-size: 20px; }
+  /* แถวจัดการสินค้า/ส่วนลด/พนักงาน: ชื่อขึ้นบรรทัดเต็ม ปุ่มลงบรรทัดล่าง */
+  .prod-manage-row { flex-wrap: wrap; }
+  .prod-manage-row .name { flex-basis: 100%; }
+  .modal { padding: 18px; }
+  .pay-total .amount { font-size: 28px; }
+  .quick-cash { grid-template-columns: repeat(3, 1fr); }
+  .toast { left: 12px; right: 12px; transform: none; text-align: center; }
+}
