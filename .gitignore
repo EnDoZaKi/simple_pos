@@ -14,5 +14,6 @@ scratchpad/
 
 # ข้อมูลที่ export ออกมา (ไม่ควรขึ้น repo)
 *.xls
+*.xlsx
 pos_backup_*.json
 รายงานการขาย_*.xls

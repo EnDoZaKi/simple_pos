@@ -5,6 +5,9 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>LocalPOS</title>
 <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>%F0%9F%A7%BE</text></svg>">
+<meta name="theme-color" content="#2563eb">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icon.svg">
 <link rel="stylesheet" href="style.css">
 <script>
   // ตั้งธีมทันทีก่อนวาดหน้า เพื่อไม่ให้กระพริบขาว
@@ -35,14 +38,21 @@
 <!-- ===== SALE TAB ===== -->
 <div id="tab-sale" class="layout">
   <div class="card">
-    <h2>เลือกสินค้า</h2>
+    <div class="sale-head">
+      <h2>เลือกสินค้า</h2>
+      <input type="search" id="productSearch" class="prod-search" placeholder="🔍 ค้นหาสินค้า…" oninput="renderProductGrid()" autocomplete="off">
+    </div>
     <div id="productGrid" class="products-grid"></div>
   </div>
   <div class="card">
-    <h2>ตะกร้า</h2>
+    <div class="sale-head">
+      <h2>ตะกร้า</h2>
+      <span id="todaySummary" class="today-summary"></span>
+    </div>
     <div id="cartItems" class="cart-items"></div>
+    <button class="btn gray block nonvat-btn" id="nonVatBtn" onclick="toggleBillNonVat()">🧾 คิด VAT ปกติ</button>
     <div class="total-box">
-      <div id="cartVatLine" style="display:flex; justify-content:space-between; font-size:14px; color:var(--muted); margin-bottom:6px;"></div>
+      <div id="cartSummary"></div>
       <div class="total-row"><span>รวมทั้งหมด</span><span id="cartTotal">฿0.00</span></div>
     </div>
     <div style="margin-top:14px; display:flex; gap:8px;">
@@ -59,6 +69,7 @@
     <button class="subtab" data-subtab="discounts" title="ส่วนลด"><span class="tab-ico">🏷️</span><span class="tab-label">ส่วนลด</span></button>
     <button class="subtab" data-subtab="salers" title="พนักงาน"><span class="tab-ico">👤</span><span class="tab-label">พนักงาน</span></button>
     <button class="subtab" data-subtab="paymethods" title="ช่องทางชำระ"><span class="tab-ico">💳</span><span class="tab-label">ช่องทางชำระ</span></button>
+    <button class="subtab" data-subtab="reportcols" title="คอลัมน์รายงาน"><span class="tab-ico">📋</span><span class="tab-label">คอลัมน์รายงาน</span></button>
   </div>
 
 <!-- ===== PRODUCTS TAB ===== -->
@@ -186,10 +197,41 @@
   </div>
 </div>
 
+<!-- ===== REPORT COLUMNS TAB ===== -->
+<div id="tab-reportcols" class="layout hidden">
+  <div class="card">
+    <h2>คอลัมน์รายงาน (Package)</h2>
+    <p style="margin:0 0 12px; font-size:13px; color:var(--muted);">คอลัมน์กลุ่ม Package ในไฟล์ Excel — เพิ่ม/ลบ/แก้ชื่อได้ แล้วผูกสินค้าเข้าคอลัมน์ที่แท็บ "จัดการสินค้า" (ช่อง "ลงคอลัมน์ในรายงาน")</p>
+    <div id="reportColList"></div>
+  </div>
+  <div class="card">
+    <h2 id="reportColFormTitle">เพิ่มคอลัมน์</h2>
+    <input type="hidden" id="editReportColIdx">
+    <div class="field">
+      <label>ชื่อคอลัมน์ (ตามที่จะให้ขึ้นหัวตาราง Excel)</label>
+      <input type="text" id="reportColName" placeholder="เช่น 8. Sticker" onkeydown="if(event.key==='Enter')saveReportCol()">
+    </div>
+    <div style="display:flex; gap:8px;">
+      <button class="btn block" onclick="saveReportCol()">บันทึก</button>
+      <button class="btn gray hidden" id="cancelReportColBtn" onclick="resetReportColForm()">ยกเลิก</button>
+    </div>
+  </div>
+</div>
+
 </div><!-- /tab-settings -->
 
 <!-- ===== HISTORY TAB ===== -->
 <div id="tab-history" class="hidden" style="padding:16px;">
+  <div class="hist-filter">
+    <div class="scope-btns" id="scopeBtns">
+      <button data-scope="day" class="active" onclick="setHistScope('day')">รายวัน</button>
+      <button data-scope="month" onclick="setHistScope('month')">รายเดือน</button>
+      <button data-scope="all" onclick="setHistScope('all')">ทั้งหมด</button>
+    </div>
+    <input type="date" id="histDate" title="เลือกวันที่" onchange="renderHistory()">
+    <input type="month" id="histMonth" class="hidden" title="เลือกเดือน" onchange="renderHistory()">
+    <span id="histScopeLabel" class="hist-scope-label"></span>
+  </div>
   <div class="stat-grid">
     <div class="stat"><div class="label">จำนวนบิล</div><div class="value" id="statBills">0</div></div>
     <div class="stat"><div class="label">ยอดขายรวม</div><div class="value" id="statRevenue">฿0.00</div></div>
@@ -199,14 +241,7 @@
   </div>
   <div class="card">
     <div class="toolbar">
-      <div class="export-group">
-        <input type="date" id="reportDate" title="เลือกวันที่">
-        <button class="btn green" onclick="exportDailyReport()">📊 Export รายวัน</button>
-      </div>
-      <div class="export-group">
-        <input type="month" id="reportMonth" title="เลือกเดือน">
-        <button class="btn green" onclick="exportMonthlyReport()">📅 Export รายเดือน</button>
-      </div>
+      <button class="btn green" onclick="exportCurrentView()">📊 Export Excel (ตามที่เลือก)</button>
       <div class="spacer"></div>
       <button class="btn red" onclick="clearHistory()">ล้างประวัติทั้งหมด</button>
     </div>
@@ -227,45 +262,42 @@
       <div class="discount-summary" id="discountSummary"></div>
       <div class="vat-note" id="vatNote"></div>
     </div>
-    <div class="field">
-      <label>พนักงานขาย (Sale)</label>
-      <select id="paySalerSel" onchange="onPaySalerChange()"></select>
-    </div>
-    <div id="salerWarn" class="saler-warn hidden">⚠️ ยังไม่ได้เลือกพนักงานขาย — เพิ่มได้ที่แท็บ "พนักงาน"</div>
-    <div class="field" id="customerField">
-      <label>ชื่อลูกค้า</label>
-      <input type="text" id="customerName" placeholder="เว้นว่าง = ลูกค้าทั่วไป">
-    </div>
     <div style="display:flex; gap:8px;">
       <div class="field" style="flex:1;">
-        <label>เวลา (Play Time)</label>
+        <label>พนักงานขาย (Sale)</label>
+        <select id="paySalerSel" onchange="onPaySalerChange()"></select>
+      </div>
+      <div class="field" style="flex:1;" id="customerField">
+        <label>ชื่อลูกค้า</label>
+        <input type="text" id="customerName" placeholder="ลูกค้าทั่วไป">
+      </div>
+    </div>
+    <div id="salerWarn" class="saler-warn hidden">⚠️ ยังไม่ได้เลือกพนักงานขาย — เพิ่มได้ที่แท็บ "พนักงาน"</div>
+    <div style="display:flex; gap:8px;">
+      <div class="field" style="flex:1;">
+        <label>เวลา</label>
         <select id="playTimeSel" onchange="onPlayTimeChange()"></select>
       </div>
-      <div class="field" style="flex:1;">
-        <label>จำนวนลูกค้า (No.of Pax)</label>
-        <input type="number" id="noOfPax" min="0" step="1" inputmode="numeric" placeholder="เช่น 6">
+      <div class="field" style="flex:1.3;">
+        <label>จำนวนคน</label>
+        <div class="pax-stepper">
+          <button type="button" onclick="stepPax(-1)">−</button>
+          <input type="number" id="noOfPax" min="0" step="1" inputmode="numeric" placeholder="1">
+          <button type="button" onclick="stepPax(1)">+</button>
+        </div>
       </div>
     </div>
     <div class="field hidden" id="playTimeOtherField">
       <label>ระบุเวลาอื่น</label>
       <input type="text" id="playTimeOther" placeholder="เช่น 11:30">
     </div>
-    <button type="button" class="link-btn" id="moreToggle" onclick="toggleMoreFields()">รายละเอียดเพิ่มเติม (ไรด์ / หมายเหตุ) ▾</button>
-    <div id="moreFields" class="hidden">
-      <div class="field">
-        <label>Program (ไรด์)</label>
-        <select id="programSel">
-          <option value="">— ไม่เลือก —</option>
-          <option value="RIDE 1">RIDE 1</option>
-          <option value="RIDE 2">RIDE 2</option>
-          <option value="RIDE 3">RIDE 3</option>
-          <option value="UNLIMITED DOUBLING">UNLIMITED DOUBLING</option>
-        </select>
-      </div>
-      <div class="field">
-        <label>หมายเหตุ (Remark) — ไม่บังคับ</label>
-        <input type="text" id="remarkInput" placeholder="พิมพ์หมายเหตุเพิ่มเติม">
-      </div>
+    <div class="field">
+      <label>Program (ไรด์) <span style="color:var(--muted);font-weight:400">— แตะซ้ำเพื่อยกเลิก</span></label>
+      <div class="ride-btns" id="programBtns"></div>
+    </div>
+    <div class="field">
+      <label>หมายเหตุ (Remark) — ไม่บังคับ</label>
+      <input type="text" id="remarkInput" placeholder="พิมพ์หมายเหตุเพิ่มเติม">
     </div>
     <div class="field">
       <label>วิธีชำระเงิน (Payment)</label>
@@ -282,6 +314,44 @@
     <div style="margin-top:8px;">
       <button class="btn green big block" id="confirmPayBtn" onclick="confirmPayment()">✔ ยืนยันการชำระ</button>
     </div>
+  </div>
+</div>
+
+<!-- ===== RECEIPT VIEW MODAL (ดูใบเสร็จ ไม่พิมพ์) ===== -->
+<div id="receiptModal" class="modal-backdrop hidden">
+  <div class="modal receipt-paper">
+    <button class="modal-close" onclick="closeReceipt()" title="ปิด">✕</button>
+    <div id="receiptBody"></div>
+    <button class="btn block" style="margin-top:14px;" onclick="closeReceipt()">ปิด</button>
+  </div>
+</div>
+
+<!-- ===== EDIT BILL MODAL (แก้ไขบิลย้อนหลัง) ===== -->
+<div id="editSaleModal" class="modal-backdrop hidden">
+  <div class="modal">
+    <button class="modal-close" onclick="closeEditSale()" title="ปิด">✕</button>
+    <h2>แก้ไขบิล</h2>
+    <input type="hidden" id="editSaleId">
+    <p class="edit-note">แก้ได้เฉพาะข้อมูลบิล — รายการสินค้า/ยอดเงินแก้ไม่ได้ (ถ้าผิดให้ลบบิลแล้วขายใหม่)</p>
+    <div class="field"><label>ชื่อลูกค้า</label><input type="text" id="editCustomer" placeholder="เว้นว่าง = ลูกค้าทั่วไป"></div>
+    <div class="field"><label>พนักงานขาย (Sale)</label><select id="editSaler"></select></div>
+    <div style="display:flex; gap:8px;">
+      <div class="field" style="flex:1;"><label>เวลา (Play Time)</label><input type="text" id="editPlayTime" placeholder="เช่น 10:00"></div>
+      <div class="field" style="flex:1;"><label>จำนวนลูกค้า (No.of Pax)</label><input type="number" id="editPax" min="0" step="1" inputmode="numeric"></div>
+    </div>
+    <div class="field">
+      <label>Program (ไรด์)</label>
+      <select id="editProgram">
+        <option value="">— ไม่เลือก —</option>
+        <option value="RIDE 1">RIDE 1</option>
+        <option value="RIDE 2">RIDE 2</option>
+        <option value="RIDE 3">RIDE 3</option>
+        <option value="UNLIMITED DOUBLING">UNLIMITED DOUBLING</option>
+      </select>
+    </div>
+    <div class="field"><label>วิธีชำระเงิน (Payment)</label><select id="editPayMethod"></select></div>
+    <div class="field"><label>หมายเหตุ (Remark)</label><input type="text" id="editRemark" placeholder="พิมพ์หมายเหตุเพิ่มเติม"></div>
+    <button class="btn green big block" style="margin-top:8px;" onclick="saveSaleEdit()">บันทึกการแก้ไข</button>
   </div>
 </div>
 
