@@ -1,6 +1,6 @@
 // Service worker — ให้ LocalPOS ใช้งานออฟไลน์ได้ (cache app shell)
 // ⚠️ ขึ้นเวอร์ชันใหม่ทุกครั้งที่แก้ index.html / style.css / app.js เพื่อให้ผู้ใช้ได้ไฟล์ล่าสุด
-const CACHE = "localpos-v54";
+const CACHE = "localpos-v55";
 const ASSETS = [
   "./",
   "./index.html",

@@ -387,20 +387,22 @@ function itemDiscText(i) {
   const amt = lineDiscountAmt(i);
   return names.join(" · ") + (amt > 0 ? ` = -฿${amt.toFixed(2)}` : "");
 }
-// สรุปส่วนลดทั้งบิลแบบละเอียด (สำหรับคอลัมน์ Discount ในรายงาน)
-// รายการไหนลดอะไรเท่าไหร่ + ลดทั้งบิล + รวมทั้งหมด
+// สรุปส่วนลดสำหรับคอลัมน์ Discount ในรายงาน — เอาแค่ "ชื่อส่วนลด" ของแต่ละรายการ
+// (ชื่อบอกจำนวนอยู่แล้ว จึงไม่ต้องแสดง %/฿/ยอดรวม) · กรอกเอง ไม่มีชื่อ → บอกค่าแทน
 function saleDiscountText(s) {
   const parts = [];
   (s.items || []).forEach(i => {
     const dl = itemDiscs(i);
     if (!dl.length) return;
-    const names = dl.map(d => (d.kind || d.type) === "novat" ? "ไม่คิด VAT" : `${d.name} ${discLabel(d)}`);
-    const amt = lineDiscountAmt(i);
-    parts.push(`${i.name}: ${names.join(", ")}${amt > 0 ? ` (-฿${Math.round(amt)})` : ""}`);
+    const names = dl.map(d => {
+      const k = d.kind || d.type;
+      if (k === "novat") return "ไม่คิด VAT";
+      if (d.name === "กรอกเอง") return `กรอกเอง ${discLabel(d)}`;
+      return d.name;
+    });
+    parts.push(`${i.name}: ${names.join(", ")}`);
   });
-  if (s.billDiscount) parts.push(`ลดทั้งบิล${s.billDiscLabel ? " " + s.billDiscLabel : ""} (-฿${Math.round(s.billDiscount)})`);
-  const totalDisc = (s.discount || 0) + (s.billDiscount || 0);
-  if (totalDisc > 0) parts.push(`รวมส่วนลด -฿${Math.round(totalDisc)}`);
+  if (s.billDiscount) parts.push(`ลดทั้งบิล${s.billDiscLabel ? " " + s.billDiscLabel : ""}`);
   return parts.join(" | ");
 }
 
